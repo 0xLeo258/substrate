@@ -1304,11 +1304,25 @@ func TestBuildWorkerWorkloadSpec_ImageVolumeMounts(t *testing.T) {
 type recordingObjectStorage struct {
 	mu      sync.Mutex
 	objects map[string][]byte
+	getErr  error
+	onGet   func(ctx context.Context, bucket, object string) error
 	putErr  error
 	onPut   func()
 }
 
-func (r *recordingObjectStorage) GetObject(_ context.Context, bucket, object string) (io.ReadCloser, error) {
+func (r *recordingObjectStorage) GetObject(ctx context.Context, bucket, object string) (io.ReadCloser, error) {
+	r.mu.Lock()
+	onGet := r.onGet
+	getErr := r.getErr
+	r.mu.Unlock()
+	if onGet != nil {
+		if err := onGet(ctx, bucket, object); err != nil {
+			return nil, err
+		}
+	}
+	if getErr != nil {
+		return nil, getErr
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	b, ok := r.objects[bucket+"/"+object]

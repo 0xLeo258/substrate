@@ -4087,3 +4087,208 @@ func TestCheckpointKeepsWorkerUnavailable(t *testing.T) {
 		t.Fatalf("Checkpoint with the worker back: code = %v, want %v", got, codes.OK)
 	}
 }
+
+func TestRestoreExternalVolumesConcurrentWithDownload(t *testing.T) {
+	setupUploadedActorWithVolume := func(t *testing.T) (*pluginActor, *fakeWorkerPlugin, *ateletpb.Snapshot) {
+		t.Helper()
+		a := runPluginActor(t)
+		plugin := &fakeWorkerPlugin{}
+		a.s.mu.Lock()
+		if a.s.volumePlugins == nil {
+			a.s.volumePlugins = make(map[string]volume.VolumePluginWorkerPlane)
+		}
+		a.s.volumePlugins["fake-csi"] = plugin
+		a.s.mu.Unlock()
+
+		snap := a.snapshot("pause-snap-ext", 1)
+		if _, err := a.checkpoint(t, snap, ateletpb.UploadMode_UPLOAD_MODE_IMMEDIATE); err != nil {
+			t.Fatalf("Checkpoint: %v", err)
+		}
+		// Remove the node-local snapshot so Restore exercises the remote
+		// downloadExternalCheckpoint leg rather than the directLocal fast path.
+		if err := os.RemoveAll(ateletpath.LocalSnapshotDir(pluginActorUID, "pause-snap-ext")); err != nil {
+			t.Fatalf("RemoveAll local snapshot: %v", err)
+		}
+
+		a.spec.Volumes = append(a.spec.Volumes, &ateletpb.Volume{
+			Name: "ext-vol",
+			External: &ateletpb.ExternalVolumeSource{
+				DriverName:      "fake-csi",
+				StorageVolumeId: "vol-123",
+			},
+		})
+		a.spec.Containers[0].VolumeMounts = append(a.spec.Containers[0].VolumeMounts, &ateletpb.VolumeMount{
+			Name:      "ext-vol",
+			MountPath: "/mnt/ext",
+		})
+		return a, plugin, snap
+	}
+
+	restoreReq := func(a *pluginActor, snap *ateletpb.Snapshot) *ateletpb.RestoreRequest {
+		return &ateletpb.RestoreRequest{
+			Atespace:              "ate-demo",
+			ActorName:             "counter",
+			ActorUid:              pluginActorUID,
+			ActorTemplateAtespace: "default",
+			ActorTemplateName:     "counter",
+			WorkerPodUid:          pluginWorkerPodUID,
+			SandboxRuntime:        runtimeFor(t, a.rec),
+			Spec:                  a.spec,
+			Snapshot:              snap,
+		}
+	}
+
+	t.Run("overlaps_mount_with_checkpoint_download", func(t *testing.T) {
+		a, plugin, snap := setupUploadedActorWithVolume(t)
+
+		mountEntered := make(chan struct{})
+		var once sync.Once
+		plugin.onMount = func(context.Context, volume.MountVolumeRequest) error {
+			once.Do(func() { close(mountEntered) })
+			return nil
+		}
+		// Block the checkpoint image download until MountVolume has entered:
+		// a serial mount after g.Wait() would deadlock here.
+		a.store.onGet = func(ctx context.Context, _, object string) error {
+			if strings.Contains(object, "checkpoint.img") {
+				select {
+				case <-mountEntered:
+				case <-ctx.Done():
+					return ctx.Err()
+				}
+			}
+			return nil
+		}
+
+		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+		defer cancel()
+		if _, err := a.s.Restore(ctx, restoreReq(a, snap)); err != nil {
+			t.Fatalf("Restore: %v", err)
+		}
+		if len(plugin.mountCalls) != 1 || plugin.mountCalls[0].volumeID != "vol-123" {
+			t.Fatalf("mountCalls = %+v, want single mount of vol-123", plugin.mountCalls)
+		}
+		if len(plugin.unmounted) != 0 {
+			t.Fatalf("unmounted = %v, want no unmounts on successful restore", plugin.unmounted)
+		}
+	})
+
+	t.Run("download_failure_unmounts_completed_volumes", func(t *testing.T) {
+		a, plugin, snap := setupUploadedActorWithVolume(t)
+
+		mountDone := make(chan struct{})
+		var once sync.Once
+		plugin.onMount = func(context.Context, volume.MountVolumeRequest) error {
+			once.Do(func() { close(mountDone) })
+			return nil
+		}
+		a.store.onGet = func(ctx context.Context, _, object string) error {
+			if strings.Contains(object, "checkpoint.img") {
+				select {
+				case <-mountDone:
+					runtime.Gosched()
+					return errors.New("checkpoint download failed")
+				case <-ctx.Done():
+					return ctx.Err()
+				}
+			}
+			return nil
+		}
+
+		_, err := a.s.Restore(t.Context(), restoreReq(a, snap))
+		if err == nil || !strings.Contains(err.Error(), "while downloading snapshot files") {
+			t.Fatalf("Restore err = %v, want while downloading snapshot files", err)
+		}
+		if !slices.Equal(plugin.unmounted, []string{"vol-123"}) {
+			t.Fatalf("unmounted = %v, want [vol-123] cleaned up on failed restore", plugin.unmounted)
+		}
+	})
+
+	t.Run("download_failure_cancels_in_flight_mount_unmounts_and_drops_collateral_duration", func(t *testing.T) {
+		a, plugin, snap := setupUploadedActorWithVolume(t)
+		inst, reader := newTestInstruments(t)
+		a.s.instruments = inst
+
+		mountEntered := make(chan struct{})
+		var once sync.Once
+		plugin.onMount = func(ctx context.Context, _ volume.MountVolumeRequest) error {
+			once.Do(func() { close(mountEntered) })
+			<-ctx.Done()
+			return ctx.Err()
+		}
+		a.store.onGet = func(ctx context.Context, _, object string) error {
+			if strings.Contains(object, "checkpoint.img") {
+				select {
+				case <-mountEntered:
+					return errors.New("download aborted")
+				case <-ctx.Done():
+					return ctx.Err()
+				}
+			}
+			return nil
+		}
+
+		_, err := a.s.Restore(t.Context(), restoreReq(a, snap))
+		if err == nil || !strings.Contains(err.Error(), "while downloading snapshot files") {
+			t.Fatalf("Restore err = %v, want while downloading snapshot files", err)
+		}
+		if !slices.Equal(plugin.unmounted, []string{"vol-123"}) {
+			t.Fatalf("unmounted = %v, want [vol-123] cleaned up even after context cancellation", plugin.unmounted)
+		}
+
+		m := collectHistogram(t, reader, restoreDurationMetric)
+		byPhase := phaseValues(t, m)
+		for _, wantPresent := range []string{ateattr.SnapshotPhaseSandboxAssets, ateattr.SnapshotPhaseOCIUnpack} {
+			if _, ok := byPhase[wantPresent]; !ok {
+				t.Errorf("completed prep phase %q was dropped on collateral mount cancellation", wantPresent)
+			}
+		}
+		if _, ok := byPhase[ateattr.SnapshotPhaseVolumeMount]; ok {
+			t.Errorf("cancelled volume_mount phase recorded a partial collateral duration")
+		}
+	})
+
+	t.Run("partial_mount_failure_unmounts_attempted_volumes_and_cancels_download", func(t *testing.T) {
+		a, plugin, snap := setupUploadedActorWithVolume(t)
+		inst, reader := newTestInstruments(t)
+		a.s.instruments = inst
+
+		a.spec.Volumes = append(a.spec.Volumes, &ateletpb.Volume{
+			Name: "ext-vol-2",
+			External: &ateletpb.ExternalVolumeSource{
+				DriverName:      "fake-csi",
+				StorageVolumeId: "vol-456",
+			},
+		})
+		a.spec.Containers[0].VolumeMounts = append(a.spec.Containers[0].VolumeMounts, &ateletpb.VolumeMount{
+			Name:      "ext-vol-2",
+			MountPath: "/mnt/ext2",
+		})
+		plugin.mountErrs = map[string]error{"vol-456": errors.New("csi publish failed")}
+
+		a.store.onGet = func(ctx context.Context, _, object string) error {
+			if strings.Contains(object, "checkpoint.img") {
+				<-ctx.Done()
+				return ctx.Err()
+			}
+			return nil
+		}
+
+		_, err := a.s.Restore(t.Context(), restoreReq(a, snap))
+		if err == nil || !strings.Contains(err.Error(), "csi publish failed") {
+			t.Fatalf("Restore err = %v, want csi publish failed", err)
+		}
+		if !slices.Equal(plugin.unmounted, []string{"vol-123", "vol-456"}) {
+			t.Fatalf("unmounted = %v, want [vol-123 vol-456]", plugin.unmounted)
+		}
+
+		m := collectHistogram(t, reader, restoreDurationMetric)
+		byPhase := phaseValues(t, m)
+		if _, ok := byPhase[ateattr.SnapshotPhaseVolumeMount]; !ok {
+			t.Errorf("owner volume_mount phase duration was dropped")
+		}
+		if _, ok := byPhase[ateattr.SnapshotPhaseDownload]; ok {
+			t.Errorf("collateral download phase recorded a partial duration")
+		}
+	})
+}

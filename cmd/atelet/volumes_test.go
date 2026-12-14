@@ -22,6 +22,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
@@ -41,6 +42,9 @@ type mountCall struct {
 }
 
 type fakeWorkerPlugin struct {
+	mu                       sync.Mutex
+	onMount                  func(ctx context.Context, req volume.MountVolumeRequest) error
+	onUnmount                func(ctx context.Context, volumeID string, targetPath string)
 	mountErr                 error
 	mountErrs                map[string]error
 	unmountErr               error
@@ -51,6 +55,7 @@ type fakeWorkerPlugin struct {
 }
 
 func (f *fakeWorkerPlugin) MountVolume(ctx context.Context, req volume.MountVolumeRequest) error {
+	f.mu.Lock()
 	f.mountCalls = append(f.mountCalls, mountCall{
 		volumeID:         req.VolumeID,
 		targetPath:       req.TargetPath,
@@ -58,6 +63,13 @@ func (f *fakeWorkerPlugin) MountVolume(ctx context.Context, req volume.MountVolu
 		volumeMountGroup: req.VolumeMountGroup,
 		mountOptions:     req.MountOptions,
 	})
+	onMount := f.onMount
+	f.mu.Unlock()
+	if onMount != nil {
+		if err := onMount(ctx, req); err != nil {
+			return err
+		}
+	}
 	if f.mountErrs != nil {
 		if err, ok := f.mountErrs[req.VolumeID]; ok {
 			return err
@@ -67,7 +79,13 @@ func (f *fakeWorkerPlugin) MountVolume(ctx context.Context, req volume.MountVolu
 }
 
 func (f *fakeWorkerPlugin) UnmountVolume(ctx context.Context, volumeID string, targetPath string) error {
+	f.mu.Lock()
 	f.unmounted = append(f.unmounted, volumeID)
+	onUnmount := f.onUnmount
+	f.mu.Unlock()
+	if onUnmount != nil {
+		onUnmount(ctx, volumeID, targetPath)
+	}
 	if f.unmountErrs != nil {
 		if err, ok := f.unmountErrs[volumeID]; ok {
 			return err

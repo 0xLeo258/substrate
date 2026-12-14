@@ -1782,11 +1782,27 @@ func (s *Atelet) Restore(ctx context.Context, req *ateletpb.RestoreRequest) (res
 		}
 	}()
 
-	// Download the memory snapshot and prepare the sandbox assets + OCI bundle
-	// CONCURRENTLY. They are independent — only the final worker.RestoreWorkload
-	// needs both — so overlapping the GCS download (~0.5s warm) with the asset
-	// fetch + image unpack hides whichever leg is shorter, and on a cold node
-	// (uncached assets + image, ~2.5s unpack) that overlap is large.
+	var mountedVolumes []*ateletpb.Volume
+	// Unmount external volumes mounted during this restore if it fails before
+	// RestoreWorkload is called. The errgroup join below happens before this
+	// defer can read mountedVolumes. Once RestoreWorkload is issued, the worker
+	// may still hold containers using the mounts until Terminate tears them down.
+	defer func() {
+		if err != nil && !workerCalled && len(mountedVolumes) > 0 {
+			cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+			defer cancel()
+			if unmountErr := s.unmountExternalVolumes(cleanupCtx, actorUID, mountedVolumes); unmountErr != nil {
+				slog.WarnContext(ctx, "Failed to unmount external volumes after failed restore",
+					slog.String("actor_uid", actorUID), slog.Any("err", unmountErr))
+			}
+		}
+	}()
+
+	// Download the memory snapshot and prepare the sandbox assets, OCI bundle,
+	// and external volume mounts CONCURRENTLY. Only the final
+	// worker.RestoreWorkload needs both legs, so overlapping the snapshot
+	// download with bundle prep and CSI volume mounts hides whichever leg is
+	// shorter.
 	var assetPaths map[string]string
 	var containerSpecs []*ateworkerpb.ContainerSpec
 	// One per leg: a single field written from both goroutines would race.
@@ -1833,6 +1849,19 @@ func (s *Atelet) Restore(ctx context.Context, req *ateletpb.RestoreRequest) (res
 			prepFailedPhase = ateattr.SnapshotPhaseOCIUnpack
 			return err
 		}
+		// Mount after the containers' users are known, as Run does.
+		groups, err := externalVolumeGroups(req.GetSpec(), containerSpecs)
+		if err != nil {
+			prepFailedPhase = ateattr.SnapshotPhaseVolumeMount
+			return err
+		}
+		tMount := time.Now()
+		mountedVolumes, err = s.mountExternalVolumesTracked(gctx, actorUID, req.GetSpec().GetVolumes(), groups)
+		dMount = time.Since(tMount)
+		if err != nil {
+			prepFailedPhase = ateattr.SnapshotPhaseVolumeMount
+			return err
+		}
 		return nil
 	})
 	if err := g.Wait(); err != nil {
@@ -1840,20 +1869,9 @@ func (s *Atelet) Restore(ctx context.Context, req *ateletpb.RestoreRequest) (res
 			dDownload = 0
 		}
 		if isCollateral(err, prepErr) {
-			dAssets, dBundles = assetsAfterCollateral(prepFailedPhase, dAssets), 0
+			dAssets, dBundles, dMount = prepAfterCollateral(prepFailedPhase, dAssets, dBundles, dMount)
 		}
 		return nil, err
-	}
-	// Mount after the containers' users are known, as Run does.
-	groups, err := externalVolumeGroups(req.GetSpec(), containerSpecs)
-	if err != nil {
-		return nil, err
-	}
-	tMount := time.Now()
-	mountErr := s.mountExternalVolumes(ctx, actorUID, req.GetSpec().GetVolumes(), groups)
-	dMount = time.Since(tMount)
-	if mountErr != nil {
-		return nil, mountErr
 	}
 
 	client, err := s.dialWorker(ctx, req.GetWorkerPodUid())

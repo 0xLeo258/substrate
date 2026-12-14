@@ -40,6 +40,18 @@ import (
 // group at mount. Otherwise atelet sets it on the volume's top directory, and
 // logs a warning if that fails.
 func (s *Atelet) mountExternalVolumes(ctx context.Context, actorUID string, volumes []*ateletpb.Volume, groups map[string]uint32) error {
+	_, err := s.mountExternalVolumesTracked(ctx, actorUID, volumes, groups)
+	return err
+}
+
+// mountExternalVolumesTracked mounts each external volume and returns the
+// volumes for which MountVolume was attempted, so a caller that fails before
+// handing the mounts to a worker can unmount what it staged or published.
+func (s *Atelet) mountExternalVolumesTracked(ctx context.Context, actorUID string, volumes []*ateletpb.Volume, groups map[string]uint32) ([]*ateletpb.Volume, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	var mounted []*ateletpb.Volume
 	for _, vol := range volumes {
 		// Given that external volumes has been in the codebase for a while and
 		// its preview-ness is solely around the API, and that the impact of
@@ -50,14 +62,17 @@ func (s *Atelet) mountExternalVolumes(ctx context.Context, actorUID string, volu
 		if ext == nil {
 			continue
 		}
+		if err := ctx.Err(); err != nil {
+			return mounted, err
+		}
 		hostPath := ateletpath.ExternalVolumeHostPath(actorUID, vol.GetName())
 		if err := os.MkdirAll(hostPath, 0o750); err != nil {
-			return fmt.Errorf("failed to create mount point %q: %w", hostPath, err)
+			return mounted, fmt.Errorf("failed to create mount point %q: %w", hostPath, err)
 		}
 		slog.InfoContext(ctx, "Mounting volume", slog.String("volume_id", ext.GetStorageVolumeId()), slog.String("host_path", hostPath), slog.String("driver_name", ext.GetDriverName()))
 		plugin, err := s.getPlugin(ctx, ext.GetDriverName())
 		if err != nil {
-			return fmt.Errorf("failed to get volume plugin for %q: %w", ext.GetDriverName(), err)
+			return mounted, fmt.Errorf("failed to get volume plugin for %q: %w", ext.GetDriverName(), err)
 		}
 		req := volume.MountVolumeRequest{
 			VolumeID:       ext.GetStorageVolumeId(),
@@ -71,8 +86,11 @@ func (s *Atelet) mountExternalVolumes(ctx context.Context, actorUID string, volu
 			req.VolumeMountGroup = strconv.FormatUint(uint64(gid), 10)
 			setGroup = false
 		}
+		// Record before MountVolume: CSI staging runs inside MountVolume and
+		// needs cleanup even if NodePublishVolume fails or is cancelled.
+		mounted = append(mounted, vol)
 		if err := plugin.MountVolume(ctx, req); err != nil {
-			return fmt.Errorf("failed to mount volume %q to %q: %w", ext.GetStorageVolumeId(), hostPath, err)
+			return mounted, fmt.Errorf("failed to mount volume %q to %q: %w", ext.GetStorageVolumeId(), hostPath, err)
 		}
 		if setGroup {
 			// A failure doesn't fail the mount. Filesystems like root_squash NFS
@@ -83,7 +101,7 @@ func (s *Atelet) mountExternalVolumes(ctx context.Context, actorUID string, volu
 			}
 		}
 	}
-	return nil
+	return mounted, nil
 }
 
 // externalVolumeModeBits are the mode bits atelet adds to an external volume's

@@ -142,14 +142,21 @@ func isCollateral(groupErr, legErr error) bool {
 	return legErr != nil && groupErr != legErr
 }
 
-// assetsAfterCollateral keeps the sandbox-asset duration when the prep leg was
-// cancelled during the later OCI unpack: only the phase a leg stopped in is
-// truncated, and dropping a completed one reports a step that ran as never run.
-func assetsAfterCollateral(prepFailedPhase string, assets time.Duration) time.Duration {
-	if prepFailedPhase == ateattr.SnapshotPhaseSandboxAssets {
-		return 0
+// prepAfterCollateral keeps the durations of phases the prep leg completed
+// before collateral cancellation stopped it: only the phase a leg stopped in
+// (and any phase after it) is truncated, and dropping a completed one reports
+// a step that ran as never run.
+func prepAfterCollateral(prepFailedPhase string, assets, bundles, mount time.Duration) (time.Duration, time.Duration, time.Duration) {
+	switch prepFailedPhase {
+	case ateattr.SnapshotPhaseSandboxAssets:
+		return 0, 0, 0
+	case ateattr.SnapshotPhaseOCIUnpack:
+		return assets, 0, 0
+	case ateattr.SnapshotPhaseVolumeMount:
+		return assets, bundles, 0
+	default:
+		return assets, bundles, mount
 	}
-	return assets
 }
 
 // restoreSnapshotKind classifies which snapshot a restore reads: local when it

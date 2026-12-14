@@ -303,38 +303,59 @@ func TestIsCollateral(t *testing.T) {
 	}
 }
 
-// TestAssetsAfterCollateral covers the other half of the collateral rule: a leg
-// cancelled during the unpack had already finished fetching its assets, and
-// since absence means "never ran", zeroing that reports a step that completed
-// as one that never started.
-func TestAssetsAfterCollateral(t *testing.T) {
-	const assets = 1200 * time.Millisecond
+// TestPrepAfterCollateral covers the other half of the collateral rule: a leg
+// cancelled during a later phase had already finished earlier phases, and
+// since absence means "never ran", zeroing those reports steps that completed
+// as ones that never started.
+func TestPrepAfterCollateral(t *testing.T) {
+	const (
+		assets  = 1200 * time.Millisecond
+		bundles = 800 * time.Millisecond
+		mount   = 400 * time.Millisecond
+	)
 
 	tests := []struct {
 		name            string
 		prepFailedPhase string
-		want            time.Duration
+		wantAssets      time.Duration
+		wantBundles     time.Duration
+		wantMount       time.Duration
 	}{
 		{
-			name:            "cancelled during the asset fetch truncates it",
+			name:            "cancelled during the asset fetch truncates all prep phases",
 			prepFailedPhase: ateattr.SnapshotPhaseSandboxAssets,
-			want:            0,
+			wantAssets:      0,
+			wantBundles:     0,
+			wantMount:       0,
 		},
 		{
 			name:            "cancelled during the unpack keeps the completed asset fetch",
 			prepFailedPhase: ateattr.SnapshotPhaseOCIUnpack,
-			want:            assets,
+			wantAssets:      assets,
+			wantBundles:     0,
+			wantMount:       0,
 		},
 		{
-			name:            "an unattributed prep failure keeps it rather than guessing",
+			name:            "cancelled during volume mount keeps completed asset fetch and unpack",
+			prepFailedPhase: ateattr.SnapshotPhaseVolumeMount,
+			wantAssets:      assets,
+			wantBundles:     bundles,
+			wantMount:       0,
+		},
+		{
+			name:            "an unattributed prep failure keeps recorded phases rather than guessing",
 			prepFailedPhase: "",
-			want:            assets,
+			wantAssets:      assets,
+			wantBundles:     bundles,
+			wantMount:       mount,
 		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := assetsAfterCollateral(tt.prepFailedPhase, assets); got != tt.want {
-				t.Errorf("assetsAfterCollateral() = %v, want %v", got, tt.want)
+			gotAssets, gotBundles, gotMount := prepAfterCollateral(tt.prepFailedPhase, assets, bundles, mount)
+			if gotAssets != tt.wantAssets || gotBundles != tt.wantBundles || gotMount != tt.wantMount {
+				t.Errorf("prepAfterCollateral(%q) = (%v, %v, %v), want (%v, %v, %v)",
+					tt.prepFailedPhase, gotAssets, gotBundles, gotMount, tt.wantAssets, tt.wantBundles, tt.wantMount)
 			}
 		})
 	}
