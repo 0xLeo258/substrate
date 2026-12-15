@@ -77,15 +77,16 @@ func (s *AteWorkerService) CheckpointWorkload(ctx context.Context, req *ateworke
 	if err := validateFidelity(req.GetFidelity()); err != nil {
 		return nil, err
 	}
-	if req.GetLeaveRunning() {
-		return nil, apierror.Unimplemented("leave_running checkpoints are not implemented on microVM")
+	leaveRunning := req.GetLeaveRunning()
+	if leaveRunning && req.GetFidelity() != ateworkerpb.SnapshotFidelity_SNAPSHOT_FIDELITY_MEMORY {
+		return nil, apierror.FailedPrecondition("leave_running checkpoints require MEMORY fidelity")
 	}
 	if !s.locks.Lock(ctx, req.GetActorUid()) {
 		return nil, fmt.Errorf("gave up waiting for the actor's lock: %w", ctx.Err())
 	}
 	defer s.locks.Unlock(req.GetActorUid())
 
-	if s.lookupActor(req.GetActorUid()) == nil {
+	if !leaveRunning && s.lookupActor(req.GetActorUid()) == nil {
 		if resp := ateworker.ReuseCheckpoint(req.GetActorDirs().GetCheckpointDir(), s.bootID, req.GetFidelity()); resp != nil {
 			slog.InfoContext(ctx, "Reusing completed checkpoint from previous attempt", slog.String("actorUID", req.GetActorUid()))
 			return resp, nil
@@ -152,6 +153,9 @@ func (s *AteWorkerService) CheckpointWorkload(ctx context.Context, req *ateworke
 	// The actor's CH was booted by RunWorkload or relaunched by RestoreWorkload;
 	// either way ateworker owns it and tracks its api-socket.
 	ra := s.runningVM(actorUID)
+	if leaveRunning && (ra == nil || ra.chProc == nil) {
+		return nil, apierror.FailedPrecondition("live checkpoint requires a tracked VMM")
+	}
 	chSocket := kata.CLHSocketPath(actorUID)
 	if ra != nil && ra.apiSocket != "" {
 		chSocket = ra.apiSocket
@@ -165,12 +169,14 @@ func (s *AteWorkerService) CheckpointWorkload(ctx context.Context, req *ateworke
 	if ra != nil {
 		ra.checkpointWaitReadyFailures = 0
 	}
-	if err := s.tunnel.Deactivate(ctx, attribution); err != nil {
-		return nil, err
-	}
-	// Read before the pause: a paused guest cannot answer.
-	if hosted != nil {
-		s.readFinal(ctx, hosted)
+	if !leaveRunning {
+		if err := s.tunnel.Deactivate(ctx, attribution); err != nil {
+			return nil, err
+		}
+		// Read before the pause: a paused guest cannot answer.
+		if hosted != nil {
+			s.readFinal(ctx, hosted)
+		}
 	}
 
 	tPause := time.Now()
@@ -180,6 +186,19 @@ func (s *AteWorkerService) CheckpointWorkload(ctx context.Context, req *ateworke
 	if pauseErr != nil {
 		return nil, fmt.Errorf("while pausing guest: %w", pauseErr)
 	}
+	guestPaused := true
+	defer func() {
+		if leaveRunning && guestPaused {
+			resumeCtx, rCancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+			defer rCancel()
+			if rerr := client.Resume(resumeCtx); rerr != nil {
+				slog.WarnContext(resumeCtx, "Failed to resume guest after failed leave_running checkpoint",
+					slog.String("actorUID", actorUID), slog.Any("err", rerr))
+				// watchVM reports the stopped VMM as a crash after this RPC releases the lock.
+				ra.chProc.Stop()
+			}
+		}
+	}()
 
 	checkpointDir := actorDirs.GetCheckpointDir()
 	// Start from a clean dir so CH's snapshot files are the only contents.
@@ -217,7 +236,7 @@ func (s *AteWorkerService) CheckpointWorkload(ctx context.Context, req *ateworke
 	if scope == ateworkerpb.SnapshotFidelity_SNAPSHOT_FIDELITY_MEMORY {
 		g.Go(func() error {
 			t := time.Now()
-			d, release, err := s.snapshotVMState(gctx, client, ra, actorUID, checkpointDir)
+			d, release, err := s.snapshotVMState(gctx, client, ra, actorUID, checkpointDir, leaveRunning)
 			if err != nil {
 				d = time.Since(t)
 			}
@@ -256,32 +275,45 @@ func (s *AteWorkerService) CheckpointWorkload(ctx context.Context, req *ateworke
 		return nil, fmt.Errorf("while listing snapshot files: %w", err)
 	}
 
-	// Tear down: the actor returns to "available". Best-effort; the snapshot is
-	// already on disk for atelet to ship. Teardown removes the leaf, so there is
-	// no memory.high or memory watch to put back.
-	snapshotRelease = nil
-	tTeardown := time.Now()
-	if err := s.terminateWorkload(ctx, attribution, actorDirs); err != nil {
-		slog.WarnContext(ctx, "failed to terminate workload after checkpoint",
-			slog.String("actor", attribution.Ref.String()),
-			slog.String("actorUID", actorUID),
-			slog.Any("err", err))
+	if leaveRunning {
+		tResume := time.Now()
+		if err := client.Resume(ctx); err != nil {
+			return nil, fmt.Errorf("while resuming guest after live checkpoint: %w", err)
+		}
+		guestPaused = false
+		dTeardown = time.Since(tResume)
+	} else {
+		// Tear down: the actor returns to "available". Best-effort; the snapshot is
+		// already on disk for atelet to ship. Teardown removes the leaf, so there is
+		// no memory.high or memory watch to put back.
+		snapshotRelease = nil
+		tTeardown := time.Now()
+		if err := s.terminateWorkload(ctx, attribution, actorDirs); err != nil {
+			slog.WarnContext(ctx, "failed to terminate workload after checkpoint",
+				slog.String("actor", attribution.Ref.String()),
+				slog.String("actorUID", actorUID),
+				slog.Any("err", err))
+		}
+		dTeardown = time.Since(tTeardown)
 	}
-	dTeardown = time.Since(tTeardown)
 
 	s.actorLogger.EmitLifecycleLog(ctx, "Actor checkpointed", attribution)
 	slog.InfoContext(ctx, "Actor checkpointed", slog.String("id", actorUID), slog.Any("snapshot_files", snapshotFiles),
-		slog.String("scope", scope.String()), slog.Duration("pause", dPause),
+		slog.String("scope", scope.String()), slog.Bool("leave_running", leaveRunning), slog.Duration("pause", dPause),
 		slog.Duration("snapshot", dSnapshot),
 		// The tars run while the guest is paused, CONCURRENTLY with the CH
 		// snapshot: the paused window costs max(snapshot, durable_dir,
 		// rootfs_upper), and the tar durations scale with the actor's data.
 		slog.Duration("durable_dir", dDurable), slog.Duration("rootfs_upper", dUpper),
 		slog.Duration("teardown", dTeardown))
-	s.recordFinalIfEnded(ctx, hosted)
+	if !leaveRunning {
+		s.recordFinalIfEnded(ctx, hosted)
+	}
 	resp := &ateworkerpb.CheckpointWorkloadResponse{SnapshotFiles: snapshotFiles, DataSnapshotFiles: durableFiles}
-	if err := ateworker.RecordCheckpoint(checkpointDir, s.bootID, scope, resp); err != nil {
-		slog.WarnContext(ctx, "Failed to record checkpoint completion marker", slog.String("actorUID", actorUID), slog.Any("err", err))
+	if !leaveRunning {
+		if err := ateworker.RecordCheckpoint(checkpointDir, s.bootID, scope, resp); err != nil {
+			slog.WarnContext(ctx, "Failed to record checkpoint completion marker", slog.String("actorUID", actorUID), slog.Any("err", err))
+		}
 	}
 	return resp, nil
 }
@@ -327,7 +359,7 @@ func vmmRunning(ra *runningActor) bool {
 // (config.json + state.json + memory-ranges) plus the base-id the restore side
 // needs, and returns how long the snapshot itself took and writeSnapshot's
 // release func.
-func (s *AteWorkerService) snapshotVMState(ctx context.Context, client *ch.Client, ra *runningActor, actorUID, checkpointDir string) (time.Duration, func(), error) {
+func (s *AteWorkerService) snapshotVMState(ctx context.Context, client *ch.Client, ra *runningActor, actorUID, checkpointDir string, leaveRunning bool) (time.Duration, func(), error) {
 	// Record the FROZEN base id (the id the guest's virtio-fs find-paths are pinned
 	// to, <baseID>/rootfs). For a cold-run actor this is its own id; for a restored
 	// actor it is the golden id propagated via ra.baseID (set from the snapshot we
@@ -365,7 +397,9 @@ func (s *AteWorkerService) snapshotVMState(ctx context.Context, client *ch.Clien
 			slog.String("id", actorUID))
 	} else if ra != nil && ra.restoreSourceDir != "" {
 		tMerge := time.Now()
-		if err := mergeOnDemandDelta(ctx, ra.restoreSourceDir, checkpointDir, ra.preserveRestoreSource); err != nil {
+		// When leaveRunning is true, the guest continues demand-paging from
+		// restoreSourceDir, so the base must be preserved rather than consumed.
+		if err := mergeOnDemandDelta(ctx, ra.restoreSourceDir, checkpointDir, ra.preserveRestoreSource || leaveRunning); err != nil {
 			s.writeBackSnapshot(ctx, actorUID, checkpointDir, borrowed)
 			release()
 			return 0, nil, fmt.Errorf("while merging OnDemand delta into restore source: %w", err)

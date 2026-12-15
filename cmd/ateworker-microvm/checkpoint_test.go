@@ -250,6 +250,70 @@ func TestCheckpointReachesVMMBeforeDeactivating(t *testing.T) {
 	}
 }
 
+// A failed live checkpoint resumes the guest, or stops its VMM if resume fails.
+func TestLiveCheckpointResumeAfterFailure(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		resumeCode int
+		wantExit   bool
+	}{
+		{name: "resume succeeds", resumeCode: http.StatusNoContent},
+		{name: "resume fails", resumeCode: http.StatusInternalServerError, wantExit: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			sock := shortSocketPath(t)
+			lis, err := net.Listen("unix", sock)
+			if err != nil {
+				t.Fatal(err)
+			}
+			srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/api/v1/vmm.ping":
+					_, _ = io.WriteString(w, `{"version":"53.0.0"}`)
+				case "/api/v1/vm.pause":
+					w.WriteHeader(http.StatusNoContent)
+				case "/api/v1/vm.resume":
+					w.WriteHeader(tc.resumeCode)
+				default:
+					http.NotFound(w, r)
+				}
+			})}
+			go func() { _ = srv.Serve(lis) }()
+			t.Cleanup(func() { _ = srv.Close() })
+			ra := liveVM(t)
+			ra.apiSocket = sock
+			s := &AteWorkerService{
+				locks:       actorlock.New(),
+				inFlight:    actorlock.NewInFlight(),
+				actors:      map[string]*hostedActor{testActor.UID: {attribution: testActor, usage: testActivation()}},
+				tunnel:      testTunnel(t),
+				actorLogger: actorlog.NewActorLogger(io.Discard, false),
+			}
+			s.setRunningVM(testActor.UID, ra)
+			dirs := testDirs()
+			dirs.CheckpointDir = "/dev/null/checkpoint"
+			_, err = s.CheckpointWorkload(t.Context(), &ateworkerpb.CheckpointWorkloadRequest{
+				Atespace: testActor.Ref.Atespace, ActorName: testActor.Ref.Name,
+				ActorUid: testActor.UID, Spec: testSpec(), ActorDirs: dirs,
+				Fidelity: ateworkerpb.SnapshotFidelity_SNAPSHOT_FIDELITY_MEMORY, LeaveRunning: true,
+			})
+			if err == nil {
+				t.Fatal("checkpoint succeeded with an invalid directory")
+			}
+			select {
+			case <-ra.chProc.Done():
+				if !tc.wantExit {
+					t.Error("VMM stopped after resume succeeded")
+				}
+			default:
+				if tc.wantExit {
+					t.Error("VMM still running after resume failed")
+				}
+			}
+		})
+	}
+}
+
 func TestCheckpointWaitReadyCap(t *testing.T) {
 	exitedVM := func(t *testing.T) *runningActor {
 		t.Helper()
