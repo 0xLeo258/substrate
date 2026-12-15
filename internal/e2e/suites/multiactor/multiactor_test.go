@@ -24,6 +24,7 @@ import (
 
 	"go.ate.dev/substrate/api/ateapi/v1"
 	"go.ate.dev/substrate/internal/e2e"
+	"go.ate.dev/substrate/internal/preview"
 	"go.ate.dev/substrate/internal/resources"
 )
 
@@ -163,4 +164,100 @@ func whoami(t *testing.T, ctx context.Context, rc *e2e.RouterClient, name string
 		t.Logf("/whoami for %q reported: %s", name, out.Error)
 	}
 	return out
+}
+
+// TestForkActor verifies that ForkActor clones a live actor's heap state into
+// an isolated branch with its own identity while leaving the parent running.
+func TestForkActor(t *testing.T) {
+	e2e.RequirePreview(t, preview.GateActorFork)
+
+	ctx := context.Background()
+	clients := e2e.GetClients()
+	if _, err := e2e.CheckEnv("KO_DOCKER_REPO"); err != nil {
+		t.Fatal(err)
+	}
+
+	e2e.DeploySubstrateFixture(t, ctx, clients, e2e.SubstrateFixtureManifests{
+		Pool:     "internal/e2e/fixtures/probe/probe-multiactor.yaml.tmpl",
+		Template: "internal/e2e/fixtures/probe/probe-multiactor-template.yaml.tmpl",
+	}, "multiactor", nil)
+
+	const (
+		parentName = "fork-parent"
+		branchName = "fork-branch"
+	)
+	createActor(t, ctx, clients, parentName)
+	resumeActor(t, ctx, clients, parentName)
+
+	rc, err := e2e.NewRouterClient(t, ctx)
+	if err != nil {
+		t.Fatalf("NewRouterClient: %v", err)
+	}
+	defer rc.Close()
+
+	if got := readCounter(t, ctx, rc, parentName, true); got != 1 {
+		t.Fatalf("parent counter after first increment = %d, want 1", got)
+	}
+	if got := readCounter(t, ctx, rc, parentName, true); got != 2 {
+		t.Fatalf("parent counter after second increment = %d, want 2", got)
+	}
+
+	t.Cleanup(func() {
+		cctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		defer cancel()
+		_, _ = clients.SubstrateAPI.SuspendActor(cctx, &ateapi.SuspendActorRequest{
+			Actor: &ateapi.ObjectRef{Atespace: multiactorNamespace, Name: branchName}})
+		_, _ = clients.SubstrateAPI.DeleteActor(cctx, &ateapi.DeleteActorRequest{
+			Actor: &ateapi.ObjectRef{Atespace: multiactorNamespace, Name: branchName}})
+	})
+	forkResp, err := clients.SubstrateAPI.ForkActor(ctx, &ateapi.ForkActorRequest{
+		SourceActor: &ateapi.ObjectRef{Atespace: multiactorNamespace, Name: parentName},
+		Actor: &ateapi.Actor{
+			Metadata:      &ateapi.ResourceMetadata{Atespace: multiactorNamespace, Name: branchName},
+			ActorTemplate: &ateapi.ObjectRef{Atespace: multiactorNamespace, Name: multiactorTemplate},
+		},
+	})
+	if err != nil {
+		t.Fatalf("ForkActor: %v", err)
+	}
+	if got := forkResp.GetActor().GetStatus().GetState(); got != ateapi.ActorState_ACTOR_STATE_RUNNING {
+		t.Fatalf("forked branch state = %v, want RUNNING", got)
+	}
+
+	if got := whoami(t, ctx, rc, branchName); got.File != branchName {
+		t.Errorf("branch /whoami actor = %q, want %q", got.File, branchName)
+	}
+	if got := readCounter(t, ctx, rc, branchName, false); got != 2 {
+		t.Fatalf("branch inherited counter = %d, want 2", got)
+	}
+	if got := readCounter(t, ctx, rc, branchName, true); got != 3 {
+		t.Fatalf("branch incremented counter = %d, want 3", got)
+	}
+	if got := readCounter(t, ctx, rc, parentName, false); got != 2 {
+		t.Fatalf("parent counter after branch mutation = %d, want 2", got)
+	}
+}
+
+func readCounter(t *testing.T, ctx context.Context, rc *e2e.RouterClient, name string, inc bool) int64 {
+	t.Helper()
+	path := "/counter"
+	if inc {
+		path = "/counter?inc=1"
+	}
+	resp, err := rc.Get(ctx, resources.ActorRef{Atespace: multiactorNamespace, Name: name}, path)
+	if err != nil {
+		t.Fatalf("GET %s for %q: %v", path, name, err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		body, _ := io.ReadAll(resp.Body)
+		t.Fatalf("GET %s for %q: status %d, body %q", path, name, resp.StatusCode, body)
+	}
+	var out struct {
+		Value int64 `json:"value"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
+		t.Fatalf("decoding %s for %q: %v", path, name, err)
+	}
+	return out.Value
 }

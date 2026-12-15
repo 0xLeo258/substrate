@@ -736,6 +736,19 @@ func fetchOnce(ctx context.Context, client *http.Client, url string) error {
 	return nil
 }
 
+var heapCounter atomic.Int64
+
+func counter(w http.ResponseWriter, r *http.Request) {
+	v := heapCounter.Load()
+	if r.URL.Query().Get("inc") == "1" {
+		v = heapCounter.Add(1)
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(struct {
+		Value int64 `json:"value"`
+	}{Value: v})
+}
+
 func main() {
 	if len(os.Args) == 4 && os.Args[1] == "filesystem-child" {
 		if err := filesystemChild(os.Args[2], os.Args[3]); err != nil {
@@ -769,6 +782,7 @@ func main() {
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("/whoami", whoami)
+	mux.HandleFunc("/counter", counter)
 	mux.HandleFunc("/fetch", fetch)
 	mux.HandleFunc("/netinfo", netinfo)
 	mux.HandleFunc("/readfile", readfile)
