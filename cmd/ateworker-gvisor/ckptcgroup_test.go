@@ -213,6 +213,69 @@ func TestCheckpointCgroupNilIsNoop(t *testing.T) {
 	}
 }
 
+func TestLiveCheckpointIsolatesAndRestoresSandboxCgroup(t *testing.T) {
+	t.Run("moves sentry to checkpoint cgroup and restores on success", func(t *testing.T) {
+		f := newCkptFixture(t, "101")
+		ckptDir := checkpointCgroupDir(f.root, testActorUID)
+		terminated := false
+		err := checkpointSandbox(t.Context(), f.root, testActorUID, 128<<20, f.actorDirs, true,
+			func(context.Context) error {
+				if got := mustRead(t, filepath.Join(ckptDir, "cgroup.procs")); got != "101" {
+					t.Errorf("checkpoint cgroup.procs during live checkpoint = %q, want 101", got)
+				}
+				return nil
+			},
+			func() error { terminated = true; return nil },
+		)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if terminated {
+			t.Error("live checkpoint terminated the sandbox")
+		}
+		if got := mustRead(t, filepath.Join(f.leaf, "cgroup.procs")); got != "101" {
+			t.Errorf("sandbox cgroup.procs after live checkpoint = %q, want 101", got)
+		}
+		if _, err := os.Stat(ckptDir); !os.IsNotExist(err) {
+			t.Errorf("checkpoint cgroup still exists after live checkpoint: %v", err)
+		}
+	})
+
+	t.Run("kills checkpoint leaf without calling terminate if restoring to sandbox leaf fails", func(t *testing.T) {
+		f := newCkptFixture(t, "101")
+		ckptDir := checkpointCgroupDir(f.root, testActorUID)
+		prevMove := movePID
+		movePID = func(dir string, pid int) error {
+			if dir == f.leaf {
+				return errors.New("cannot move back")
+			}
+			return prevMove(dir, pid)
+		}
+		prevKill := killCheckpointCgroup
+		t.Cleanup(func() { killCheckpointCgroup = prevKill })
+		killedLeaf := ""
+		killCheckpointCgroup = func(_ context.Context, _, leaf string) error {
+			killedLeaf = leaf
+			_ = os.Remove(filepath.Join(ckptDir, "cpu.max"))
+			return os.Remove(filepath.Join(ckptDir, "cgroup.procs"))
+		}
+		terminated := false
+		err := checkpointSandbox(t.Context(), f.root, testActorUID, 0, f.actorDirs, true,
+			func(context.Context) error { return nil },
+			func() error { terminated = true; return nil },
+		)
+		if !errors.Is(err, errLiveCgroupRestoreFailed) {
+			t.Fatalf("checkpointSandbox err = %v, want errLiveCgroupRestoreFailed", err)
+		}
+		if killedLeaf != filepath.Base(ckptDir) {
+			t.Errorf("killedLeaf = %q, want %q", killedLeaf, filepath.Base(ckptDir))
+		}
+		if terminated {
+			t.Error("terminate was called; want watchSandbox to observe kill and report crash")
+		}
+	})
+}
+
 func TestCheckpointIsolated(t *testing.T) {
 	t.Run("terminates before removing checkpoint cgroup on success", func(t *testing.T) {
 		f := newCkptFixture(t, "101")

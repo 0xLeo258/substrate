@@ -77,6 +77,9 @@ func (s *AteWorkerService) CheckpointWorkload(ctx context.Context, req *ateworke
 	if err := validateFidelity(req.GetFidelity()); err != nil {
 		return nil, err
 	}
+	if req.GetLeaveRunning() {
+		return nil, apierror.Unimplemented("leave_running checkpoints are not implemented on microVM")
+	}
 	if !s.locks.Lock(ctx, req.GetActorUid()) {
 		return nil, fmt.Errorf("gave up waiting for the actor's lock: %w", ctx.Err())
 	}

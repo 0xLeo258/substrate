@@ -501,6 +501,13 @@ message CheckpointWorkloadRequest {
   SnapshotFidelity fidelity = 8;
   // +k8s:required
   ActorDirs actor_dirs = 9;
+
+  // When true, capture a coherent snapshot while leaving the sandbox running
+  // in place rather than tearing it down (used when forking a live actor).
+  // Supported only at SNAPSHOT_FIDELITY_MEMORY.
+  //
+  // +k8s:optional
+  bool leave_running = 10;
 }
 
 message CheckpointWorkloadResponse {

@@ -829,6 +829,10 @@ func (s *AteWorkerService) CheckpointWorkload(ctx context.Context, req *ateworke
 	if err := validateFidelity(req.GetFidelity()); err != nil {
 		return nil, err
 	}
+	leaveRunning := req.GetLeaveRunning()
+	if leaveRunning && req.GetFidelity() != ateworkerpb.SnapshotFidelity_SNAPSHOT_FIDELITY_MEMORY {
+		return nil, apierror.FailedPrecondition("leave_running checkpoints require MEMORY fidelity")
+	}
 	if err := validateRunscPath(req.GetActorUid(), req.GetActorDirs(), req.GetRunscPath()); err != nil {
 		return nil, err
 	}
@@ -837,7 +841,7 @@ func (s *AteWorkerService) CheckpointWorkload(ctx context.Context, req *ateworke
 	}
 	defer s.locks.Unlock(req.GetActorUid())
 
-	if s.lookupActor(req.GetActorUid()) == nil {
+	if !leaveRunning && s.lookupActor(req.GetActorUid()) == nil {
 		if resp := ateworker.ReuseCheckpoint(req.GetActorDirs().GetCheckpointDir(), s.bootID, req.GetFidelity()); resp != nil {
 			slog.InfoContext(ctx, "Reusing completed checkpoint from previous attempt", slog.String("actorUID", req.GetActorUid()))
 			return resp, nil
@@ -860,15 +864,21 @@ func (s *AteWorkerService) CheckpointWorkload(ctx context.Context, req *ateworke
 			phaselog.CheckpointDurationKey, err, timing.phases())
 	}()
 
-	if err := s.tunnel.Deactivate(ctx, attribution); err != nil {
-		return nil, err
+	hosted := s.lookupActor(req.GetActorUid())
+	if leaveRunning && hosted == nil {
+		return nil, apierror.FailedPrecondition("live checkpoint requires a hosted sandbox")
+	}
+
+	if !leaveRunning {
+		if err := s.tunnel.Deactivate(ctx, attribution); err != nil {
+			return nil, err
+		}
 	}
 
 	s.actorLogger.EmitLifecycleLog(ctx, "Actor checkpointing", attribution)
-	// Read before the snapshot: a checkpoint stops the sandbox, and its
+	// Read before the snapshot: a suspending checkpoint stops the sandbox, and its
 	// cgroup with it. The final record waits for the teardown.
-	hosted := s.lookupActor(req.GetActorUid())
-	if hosted != nil {
+	if hosted != nil && !leaveRunning {
 		s.readFinal(ctx, hosted)
 	}
 
@@ -979,20 +989,22 @@ func (s *AteWorkerService) CheckpointWorkload(ctx context.Context, req *ateworke
 		// rootfs bundle and durable-dir volumes into <checkpointPath>/fs when
 		// present.
 		checkpointFn = func(ctx context.Context) error {
-			if hosted != nil {
+			if hosted != nil && !leaveRunning {
 				hosted.stopping.Store(true)
 			}
-			err := rcmd.cmdCheckpoint(ctx, ocispec.SandboxID, checkpointPath, fsPaths)
+			err := rcmd.cmdCheckpoint(ctx, ocispec.SandboxID, checkpointPath, fsPaths, leaveRunning)
 			if err != nil {
 				// the actor may stay RUNNING, so its sandbox dying is a crash
 				// again, including if this checkpoint stopped it
-				if hosted != nil {
+				if hosted != nil && !leaveRunning {
 					hosted.stopping.Store(false)
 				}
 				timing.checkpoint = lap(&tLast)
 				return fmt.Errorf("while checkpointing the sandbox: %w", err)
 			}
-			waitSandboxExited(ctx, sandbox)
+			if !leaveRunning {
+				waitSandboxExited(ctx, sandbox)
+			}
 			timing.checkpoint = lap(&tLast)
 			return nil
 		}
@@ -1012,16 +1024,19 @@ func (s *AteWorkerService) CheckpointWorkload(ctx context.Context, req *ateworke
 		memoryLimit = hosted.memory.Pause()
 	}
 	cacheHigh, borrowed := s.checkpointCacheLimit(hosted, req.GetActorUid())
-	err = checkpointIsolated(ctx, s.cgroupRoot, req.GetActorUid(), cacheHigh, req.GetActorDirs(), checkpointFn, terminate)
+	err = checkpointSandbox(ctx, s.cgroupRoot, req.GetActorUid(), cacheHigh, req.GetActorDirs(), leaveRunning, checkpointFn, terminate)
 	if s.checkpointWrites != nil {
 		<-s.checkpointWrites
 	}
 	if err != nil {
-		if hosted != nil {
+		if hosted != nil && !errors.Is(err, errLiveCgroupRestoreFailed) {
 			hosted.memory.Resume(memoryLimit)
 		}
 		s.borrow.Return(borrowed)
 		return nil, err
+	}
+	if leaveRunning && hosted != nil {
+		hosted.memory.Resume(memoryLimit)
 	}
 
 	// Report exactly the files runsc wrote so atelet ships precisely this set
@@ -1046,8 +1061,10 @@ func (s *AteWorkerService) CheckpointWorkload(ctx context.Context, req *ateworke
 	s.actorLogger.EmitLifecycleLog(ctx, "Actor checkpointed", attribution)
 
 	resp := &ateworkerpb.CheckpointWorkloadResponse{SnapshotFiles: snapshotFiles, DataSnapshotFiles: durableFiles}
-	if err := ateworker.RecordCheckpoint(checkpointPath, s.bootID, fidelity, resp); err != nil {
-		slog.WarnContext(ctx, "Failed to record checkpoint completion marker", slog.String("actorUID", req.GetActorUid()), slog.Any("err", err))
+	if !leaveRunning {
+		if err := ateworker.RecordCheckpoint(checkpointPath, s.bootID, fidelity, resp); err != nil {
+			slog.WarnContext(ctx, "Failed to record checkpoint completion marker", slog.String("actorUID", req.GetActorUid()), slog.Any("err", err))
+		}
 	}
 	return resp, nil
 }

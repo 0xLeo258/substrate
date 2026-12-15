@@ -1401,7 +1401,13 @@ type CheckpointWorkloadRequest struct {
 	// +k8s:maximum=3 # keep this in sync with the SnapshotFidelity enum
 	Fidelity SnapshotFidelity `protobuf:"varint,8,opt,name=fidelity,proto3,enum=ateworker.SnapshotFidelity" json:"fidelity,omitempty"`
 	// +k8s:required
-	ActorDirs     *ActorDirs `protobuf:"bytes,9,opt,name=actor_dirs,json=actorDirs,proto3" json:"actor_dirs,omitempty"`
+	ActorDirs *ActorDirs `protobuf:"bytes,9,opt,name=actor_dirs,json=actorDirs,proto3" json:"actor_dirs,omitempty"`
+	// When true, capture a coherent snapshot while leaving the sandbox running
+	// in place rather than tearing it down (used when forking a live actor).
+	// Supported only at SNAPSHOT_FIDELITY_MEMORY.
+	//
+	// +k8s:optional
+	LeaveRunning  bool `protobuf:"varint,10,opt,name=leave_running,json=leaveRunning,proto3" json:"leave_running,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1497,6 +1503,13 @@ func (x *CheckpointWorkloadRequest) GetActorDirs() *ActorDirs {
 		return x.ActorDirs
 	}
 	return nil
+}
+
+func (x *CheckpointWorkloadRequest) GetLeaveRunning() bool {
+	if x != nil {
+		return x.LeaveRunning
+	}
+	return false
 }
 
 type CheckpointWorkloadResponse struct {
@@ -2312,7 +2325,7 @@ const file_internal_proto_ateworkerpb_ateworker_proto_rawDesc = "" +
 	"\x04path\x18\x01 \x01(\tR\x04path\x12\x12\n" +
 	"\x04port\x18\x02 \x01(\x05R\x04port\"8\n" +
 	"\x13RunWorkloadResponse\x12!\n" +
-	"\fworker_epoch\x18\x01 \x01(\x03R\vworkerEpoch\"\x95\x03\n" +
+	"\fworker_epoch\x18\x01 \x01(\x03R\vworkerEpoch\"\xba\x03\n" +
 	"\x19CheckpointWorkloadRequest\x12\x1a\n" +
 	"\batespace\x18\x01 \x01(\tR\batespace\x12\x1d\n" +
 	"\n" +
@@ -2325,7 +2338,9 @@ const file_internal_proto_ateworkerpb_ateworker_proto_rawDesc = "" +
 	"\x04spec\x18\a \x01(\v2\x17.ateworker.WorkloadSpecR\x04spec\x127\n" +
 	"\bfidelity\x18\b \x01(\x0e2\x1b.ateworker.SnapshotFidelityR\bfidelity\x123\n" +
 	"\n" +
-	"actor_dirs\x18\t \x01(\v2\x14.ateworker.ActorDirsR\tactorDirs\"\xb8\x01\n" +
+	"actor_dirs\x18\t \x01(\v2\x14.ateworker.ActorDirsR\tactorDirs\x12#\n" +
+	"\rleave_running\x18\n" +
+	" \x01(\bR\fleaveRunning\"\xb8\x01\n" +
 	"\x1aCheckpointWorkloadResponse\x12%\n" +
 	"\x0esnapshot_files\x18\x01 \x03(\tR\rsnapshotFiles\x12.\n" +
 	"\x13data_snapshot_files\x18\x02 \x03(\tR\x11dataSnapshotFiles\x12C\n" +

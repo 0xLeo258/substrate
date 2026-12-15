@@ -281,6 +281,21 @@ func TestCheckpointArgs(t *testing.T) {
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("checkpointArgs() = %v, want %v", got, want)
 	}
+
+	gotLive := r.checkpointArgsLive(ocispec.SandboxID, checkpointDir, []string{"rootfs/=app:/"}, true)
+	wantLive := []string{
+		"-global1",
+		"-global2",
+		"-root", "/node/actors/test-actor-123/runsc-state",
+		"checkpoint",
+		"-image-path", checkpointDir,
+		"-leave-running",
+		"-fs-checkpoint-paths", "rootfs/=app:/",
+		ocispec.SandboxID,
+	}
+	if !reflect.DeepEqual(gotLive, wantLive) {
+		t.Errorf("checkpointArgsLive(..., true) = %v, want %v", gotLive, wantLive)
+	}
 }
 
 func TestFsCheckpointArgs(t *testing.T) {

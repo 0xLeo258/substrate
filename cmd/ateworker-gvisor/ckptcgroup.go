@@ -28,7 +28,9 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+	"time"
 
+	"go.ate.dev/substrate/internal/ateworker/cgroup"
 	"go.ate.dev/substrate/internal/ocispec"
 	"go.ate.dev/substrate/internal/proto/ateworkerpb"
 	"go.ate.dev/substrate/internal/snapshotcache"
@@ -130,8 +132,13 @@ func cgroupHasPID(dir string, pid int) bool {
 	return slices.Contains(strings.Fields(string(procs)), strconv.Itoa(pid))
 }
 
-// movePID is a var so tests can model cgroup2 PID migration on a temp dir.
-var movePID = writeCgroupPID
+// movePID and killCheckpointCgroup are vars so tests can model cgroup2 operations on a temp dir.
+var (
+	movePID              = writeCgroupPID
+	killCheckpointCgroup = cgroup.KillLeafUnder
+)
+
+var errLiveCgroupRestoreFailed = errors.New("failed to restore live sandbox cgroup")
 
 func writeCgroupPID(dir string, pid int) error {
 	if err := os.WriteFile(filepath.Join(dir, "cgroup.procs"), []byte(strconv.Itoa(pid)), 0o644); err != nil {
@@ -166,6 +173,52 @@ func (c *checkpointCgroup) remove() error {
 		return fmt.Errorf("while removing cgroup %q: %w", c.dir, err)
 	}
 	return nil
+}
+
+// checkpointSandbox isolates the sentry into a sibling cgroup during checkpoint.
+// When leaveRunning is true, it moves the live sentry back into its sandbox leaf
+// before removing the sibling cgroup so newly written checkpoint pages reparent
+// out of the sandbox leaf. If moving a live sentry back fails, it kills the
+// checkpoint cgroup leaf without marking the actor stopping so watchSandbox
+// tears down the workload and reports the crash.
+func checkpointSandbox(
+	ctx context.Context,
+	cgroupRoot, actorUID string,
+	cacheHigh int64,
+	actorDirs *ateworkerpb.ActorDirs,
+	leaveRunning bool,
+	checkpoint func(context.Context) error,
+	terminate func() error,
+) error {
+	if !leaveRunning {
+		return checkpointIsolated(ctx, cgroupRoot, actorUID, cacheHigh, actorDirs, checkpoint, terminate)
+	}
+
+	ckptCgroup, err := isolateCheckpointCache(cgroupRoot, actorDirs, actorUID, cacheHigh)
+	if err != nil {
+		slog.WarnContext(ctx, "Checkpointing without page cache isolation",
+			slog.String("actorUID", actorUID), slog.Any("err", err))
+	}
+	ckptErr := checkpoint(ctx)
+	restoreErr := ckptCgroup.restore()
+	if restoreErr != nil {
+		slog.WarnContext(ctx, "Failed to move the sentry back into its sandbox leaf; killing checkpoint cgroup so watchSandbox reports crash",
+			slog.String("actorUID", actorUID), slog.Any("err", restoreErr))
+		killCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+		defer cancel()
+		if kerr := killCheckpointCgroup(killCtx, cgroupRoot, filepath.Base(ckptCgroup.dir)); kerr != nil {
+			slog.WarnContext(killCtx, "Failed to kill stranded checkpoint cgroup",
+				slog.String("actorUID", actorUID), slog.Any("err", kerr))
+		}
+	}
+	if rmErr := ckptCgroup.remove(); rmErr != nil {
+		slog.WarnContext(ctx, "Failed to remove the checkpoint cgroup",
+			slog.String("actorUID", actorUID), slog.Any("err", rmErr))
+	}
+	if restoreErr != nil {
+		return fmt.Errorf("%w: %w", errLiveCgroupRestoreFailed, errors.Join(ckptErr, restoreErr))
+	}
+	return ckptErr
 }
 
 // checkpointIsolated isolates the sentry into a sibling cgroup, runs

@@ -183,18 +183,25 @@ func (r *runsc) cmdStart(ctx context.Context, out io.Writer, containerName strin
 // checkpointArgs builds the argv for `runsc checkpoint <container>`. Factored
 // out so the argument construction can be unit-tested without executing runsc.
 func (r *runsc) checkpointArgs(containerName, checkpointPath string, fsCheckpointPaths []string) []string {
-	extra := make([]string, 0, 2+2*len(fsCheckpointPaths))
+	return r.checkpointArgsLive(containerName, checkpointPath, fsCheckpointPaths, false)
+}
+
+func (r *runsc) checkpointArgsLive(containerName, checkpointPath string, fsCheckpointPaths []string, leaveRunning bool) []string {
+	extra := make([]string, 0, 3+2*len(fsCheckpointPaths))
 	extra = append(extra, "-image-path", checkpointPath)
+	if leaveRunning {
+		extra = append(extra, "-leave-running")
+	}
 	for _, p := range fsCheckpointPaths {
 		extra = append(extra, "-fs-checkpoint-paths", p)
 	}
 	return r.buildArgs("checkpoint", containerName, extra...)
 }
 
-func (r *runsc) cmdCheckpoint(ctx context.Context, containerName, checkpointPath string, fsCheckpointPaths []string) error {
-	slog.InfoContext(ctx, "About to run runsc checkpoint", slog.String("container", containerName))
+func (r *runsc) cmdCheckpoint(ctx context.Context, containerName, checkpointPath string, fsCheckpointPaths []string, leaveRunning bool) error {
+	slog.InfoContext(ctx, "About to run runsc checkpoint", slog.String("container", containerName), slog.Bool("leave_running", leaveRunning))
 
-	cmd := r.command(ctx, r.checkpointArgs(containerName, checkpointPath, fsCheckpointPaths))
+	cmd := r.command(ctx, r.checkpointArgsLive(containerName, checkpointPath, fsCheckpointPaths, leaveRunning))
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
 	err := cmd.Run()
