@@ -144,6 +144,10 @@ groups:
               stability: development
               value: create
               brief: ateapi made the actor record.
+            - id: fork
+              stability: development
+              value: fork
+              brief: ateapi forked an actor.
             - id: resume
               stability: development
               value: resume
@@ -1261,7 +1265,7 @@ groups:
       - ref: ate.sandbox.class
         requirement_level:
           conditionally_required: >
-            The operation is resume, suspend or revert, and the actor has a
+            The operation is fork, resume, suspend or revert, and the actor has a
             worker assignment or a snapshot with a sandbox runtime.
       - ref: ate.snapshot.kind
         requirement_level:

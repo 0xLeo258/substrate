@@ -105,8 +105,13 @@ func logActorState(ctx context.Context, actor *ateapi.Actor, opName, state strin
 // Workflows act for the system, not the user whose request started them, so
 // each exported method begins with preview.ContextWithOptIn: the request was
 // already validated, and what the workflow writes is the system's own state.
+type actorRecordCreator interface {
+	CreateActor(ctx context.Context, actor *ateapi.Actor) (*ateapi.Actor, error)
+}
+
 type ActorWorkflow struct {
 	store                   actorWorkflowStore
+	actorCreator            actorRecordCreator
 	workerCache             *workercache.Cache
 	scheduler               scheduling.Scheduler
 	dialer                  *AteletDialer
@@ -135,6 +140,7 @@ func NewActorWorkflow(
 ) *ActorWorkflow {
 	return &ActorWorkflow{
 		store:                store,
+		actorCreator:         store,
 		workerCache:          workerCache,
 		scheduler:            scheduling.New(workerCache),
 		dialer:               dialer,
@@ -169,6 +175,7 @@ func (w *ActorWorkflow) copySnapshot(ctx context.Context, src, dst resources.Sto
 // actorWorkflowStore enumerates the exact storage methods needed by
 // ActorWorkflow and nothing more.
 type actorWorkflowStore interface {
+	CreateActor(ctx context.Context, actor *ateapi.Actor) (*ateapi.Actor, error)
 	GetActor(ctx context.Context, actorRef resources.ActorRef) (*ateapi.Actor, error)
 	UpdateActor(ctx context.Context, actorRef resources.ActorRef, precondition store.Precondition, mutate func(toUpdate *ateapi.Actor) error) (*ateapi.Actor, error)
 	MarkActorForDeletion(ctx context.Context, actorRef resources.ActorRef, precondition store.Precondition, mutate func(toUpdate *ateapi.Actor) error) (*ateapi.Actor, error)

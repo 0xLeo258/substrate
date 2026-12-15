@@ -131,9 +131,9 @@ type actor_template
 
     # Policy stops at atespace: No direct per-user template bindings
     define can_get: viewer from parent_atespace
-    # Run actors from this template (CreateActor, UpdateActor). Same grant as
-    # can_get for now; a separate relation so running a template can later
-    # require more than reading it.
+    # Run actors from this template (CreateActor, UpdateActor, ForkActor). Same
+    # grant as can_get for now; a separate relation so running a template can
+    # later require more than reading it.
     define can_use_template: viewer from parent_atespace
     define can_delete: editor from parent_atespace
 
@@ -207,3 +207,4 @@ type actor
     # Lifecycle Operations
     define can_suspend: [user] or editor from parent_atespace
     define can_revert: [user] or editor from parent_atespace
+    define can_fork: editor from parent_atespace

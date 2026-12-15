@@ -316,6 +316,15 @@ func TestUnaryServerInterceptor_ActorAndTemplateChecks(t *testing.T) {
 	updateActor := func(template *ateapi.ObjectRef) rpcCall {
 		return rpcCall{ateapi.Control_UpdateActor_FullMethodName, &ateapi.UpdateActorRequest{Actor: actorWithTemplate(template)}}
 	}
+	forkActor := func(template *ateapi.ObjectRef) rpcCall {
+		return rpcCall{ateapi.Control_ForkActor_FullMethodName, &ateapi.ForkActorRequest{
+			SourceActor: actor,
+			Actor: &ateapi.Actor{
+				Metadata:      &ateapi.ResourceMetadata{Atespace: actor.GetAtespace(), Name: "branch"},
+				ActorTemplate: template,
+			},
+		}}
+	}
 	getActor := rpcCall{ateapi.Control_GetActor_FullMethodName, &ateapi.GetActorRequest{Actor: actor}}
 	deleteActor := rpcCall{ateapi.Control_DeleteActor_FullMethodName, &ateapi.DeleteActorRequest{Actor: actor}}
 	listActors := func(atespace string) rpcCall {
@@ -352,6 +361,12 @@ func TestUnaryServerInterceptor_ActorAndTemplateChecks(t *testing.T) {
 		{"viewer cannot update actor", "viewer", updateActor(local), codes.PermissionDenied},
 		{"editor cannot point actor at template they cannot use", "editor", updateActor(shared), codes.PermissionDenied},
 		{"editor updates actor on shared template they can use", "editor-with-shared", updateActor(shared), codes.OK},
+
+		// ForkActor needs can_fork on source_actor, can_create_actor on the target atespace, and can_use_template on the template.
+		{"editor forks actor on local template", "editor", forkActor(local), codes.OK},
+		{"viewer cannot fork actor", "viewer", forkActor(local), codes.PermissionDenied},
+		{"editor cannot fork actor on template they cannot use", "editor", forkActor(shared), codes.PermissionDenied},
+		{"editor forks actor on shared template they can use", "editor-with-shared", forkActor(shared), codes.OK},
 
 		// GetActor and DeleteActor inherit from the actor's atespace.
 		{"viewer gets actor", "viewer", getActor, codes.OK},

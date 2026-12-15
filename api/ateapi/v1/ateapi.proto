@@ -33,6 +33,22 @@ service Control {
     option (method).resource = "Actor";
   }
 
+  // Fork an existing `ACTOR_STATE_RUNNING` or `ACTOR_STATE_SUSPENDED` Actor
+  // into a new independent Actor.
+  //
+  // A running source actor stays running without interruption. When capacity
+  // exists on the source actor's node, the branch is cloned from a node-local
+  // copy-on-write snapshot without an object-storage round-trip; when that node
+  // is full, the snapshot is uploaded to object storage and the branch
+  // schedules onto another eligible node. The branch starts without an
+  // EgressPolicy.
+  rpc ForkActor(ForkActorRequest) returns (ForkActorResponse) {
+    option (method) = {
+      resource : "Actor"
+      preview_gate : {name : "ActorFork"}
+    };
+  }
+
   // Update mutable fields on an existing Actor.
   rpc UpdateActor(UpdateActorRequest) returns (Actor) {
     option (method).resource = "Actor";
@@ -2556,6 +2572,63 @@ message CreateActorRequest {
   // The actor to create.
   //
   // +k8s:required
+  Actor actor = 1;
+}
+
+// Request to fork an existing `ACTOR_STATE_RUNNING` or `ACTOR_STATE_SUSPENDED`
+// Actor into a new branch Actor.
+//
+// +k8s:customValidation # target atespace must match source_actor.atespace; source_actor != target name; source_tag forbidden
+message ForkActorRequest {
+  // Options are the optional precondition guards a ForkActor request may carry
+  // against `source_actor`. A guard that does not match `source_actor` fails
+  // the request with `ABORTED`.
+  message Options {
+    // Fork only if `source_actor` is still at this version. Zero skips the
+    // check.
+    //
+    // +k8s:optional
+    // +k8s:minimum=1
+    int64 version = 1;
+
+    // Fork only if `source_actor` still has this UID. Empty skips the check.
+    //
+    // +k8s:optional
+    // +k8s:format=k8s-uuid
+    string uid = 2;
+  }
+
+  // The existing `ACTOR_STATE_RUNNING` or `ACTOR_STATE_SUSPENDED` Actor to
+  // fork from. Must reside in the same atespace as `actor.metadata.atespace`.
+  //
+  // +k8s:required
+  // +k8s:subfield(atespace)=+k8s:required
+  ObjectRef source_actor = 1;
+
+  // The branch Actor to create. `actor.metadata.atespace`,
+  // `actor.metadata.name`, and `actor.actor_template` are required, and
+  // `actor.actor_template` must match `source_actor.actor_template`.
+  // `actor.source_tag` must not be set.
+  //
+  // +k8s:required
+  Actor actor = 2;
+
+  // Optional precondition guards on `source_actor`.
+  //
+  // +k8s:optional
+  Options options = 3;
+
+  // Leave the forked branch Actor in `ACTOR_STATE_SUSPENDED` holding its
+  // forked snapshot rather than resuming it before returning.
+  //
+  // +k8s:optional
+  bool suspend = 4;
+}
+
+// ForkActorResponse holds the newly forked branch Actor.
+message ForkActorResponse {
+  // The newly forked branch Actor (`ACTOR_STATE_RUNNING` by default, or
+  // `ACTOR_STATE_SUSPENDED` when `suspend` is true).
   Actor actor = 1;
 }
 

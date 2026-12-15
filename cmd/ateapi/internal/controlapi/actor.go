@@ -78,6 +78,33 @@ func (s *RPCService) CreateActor(ctx context.Context, req *ateapi.CreateActorReq
 	return stored, err
 }
 
+func (s *RPCService) ForkActor(ctx context.Context, req *ateapi.ForkActorRequest) (*ateapi.ForkActorResponse, error) {
+	inActor := req.GetActor()
+	if inActor != nil {
+		scrubResourceMetadataForCreate(inActor.Metadata)
+		inActor.Status = nil
+		defaults.Apply(inActor)
+	}
+	if errs := apivalidation.ValidateForkActorRequest(ctx, s.gates, req); len(errs) > 0 {
+		return nil, resources.ToAPIError(errs)
+	}
+
+	sourceRef := resources.ActorRefFromObjectRef(req.GetSourceActor())
+	targetRef := resources.ActorRefFromActor(inActor)
+	setSpanActorRefAttributes(ctx, targetRef)
+
+	precondition := store.Precondition{
+		Version: req.GetOptions().GetVersion(),
+		UID:     req.GetOptions().GetUid(),
+	}
+	forked, err := s.actorWorkflow.ForkActor(ctx, sourceRef, precondition, inActor, req.GetSuspend())
+	if err != nil {
+		return nil, err
+	}
+	setSpanActorAttributes(ctx, forked)
+	return &ateapi.ForkActorResponse{Actor: forked}, nil
+}
+
 func (s *ServiceImpl) CreateActor(ctx context.Context, inActor *ateapi.Actor) (*ateapi.Actor, error) {
 	// Check that the referenced ActorTemplate exists.
 	// FIXME: This is not atomic and it is not a guarantee that the template

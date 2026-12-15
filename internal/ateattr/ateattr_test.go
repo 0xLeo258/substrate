@@ -382,6 +382,7 @@ func TestMetricLabelValues(t *testing.T) {
 		{WorkerStateUnschedulable, "unschedulable"},
 
 		{OperationCreate, "create"},
+		{OperationFork, "fork"},
 		{OperationResume, "resume"},
 		{OperationSuspend, "suspend"},
 		{OperationDelete, "delete"},
@@ -763,6 +764,7 @@ func TestNormalizeOperationName(t *testing.T) {
 		want string
 	}{
 		{OperationCreate, OperationCreate},
+		{OperationFork, OperationFork},
 		{OperationResume, OperationResume},
 		{OperationSuspend, OperationSuspend},
 		{"pause", OperationUnknown},

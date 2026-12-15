@@ -41,6 +41,7 @@ const (
 	AteletPromoteSnapshot = AteletMethod(ateletpb.Atelet_PromoteSnapshot_FullMethodName)
 	AteletDetachActor     = AteletMethod(ateletpb.Atelet_DetachActor_FullMethodName)
 	AteletTerminate       = AteletMethod(ateletpb.Atelet_Terminate_FullMethodName)
+	AteletForkSnapshot    = AteletMethod(ateletpb.Atelet_ForkSnapshot_FullMethodName)
 )
 
 // ErrSandboxFailed is the sandbox itself failing an operation: ateom or runsc
@@ -80,7 +81,7 @@ type Atelet struct {
 func newAtelet(objectStore *ObjectStore) *Atelet {
 	return &Atelet{
 		objectStore:             objectStore,
-		fake:                    grpcfake.NewService(AteletRun, AteletCheckpoint, AteletRestore, AteletPromoteSnapshot, AteletDetachActor, AteletTerminate),
+		fake:                    grpcfake.NewService(AteletRun, AteletCheckpoint, AteletRestore, AteletPromoteSnapshot, AteletDetachActor, AteletTerminate, AteletForkSnapshot),
 		epochsByWorkerUID:       map[string]int64{},
 		sandboxesByActorUID:     map[string]Sandbox{},
 		localSnapshotByActorUID: map[string]*ateletpb.SnapshotReport{},
@@ -327,4 +328,54 @@ func (s ateletServer) Terminate(_ context.Context, req *ateletpb.TerminateReques
 	delete(a.sandboxesByActorUID, req.GetActorUid())
 	delete(a.localSnapshotByActorUID, req.GetActorUid())
 	return &ateletpb.TerminateResponse{}, nil
+}
+
+// ForkSnapshot clones a live running sandbox (leaving it running) or a local
+// suspended snapshot into the target branch actor's snapshot state.
+func (s ateletServer) ForkSnapshot(_ context.Context, req *ateletpb.ForkSnapshotRequest) (*ateletpb.ForkSnapshotResponse, error) {
+	a := s.atelet
+	a.mu.Lock()
+	defer a.mu.Unlock()
+
+	srcUID := req.GetSourceActorUid()
+	dstUID := req.GetTargetActorUid()
+	dstSnap := req.GetTargetSnapshot()
+
+	var caps *ateletpb.SnapshotCapabilities
+	if req.GetSourceWorkerPodUid() != "" {
+		sandbox, ok := a.sandboxesByActorUID[srcUID]
+		if !ok || sandbox.WorkerUID != req.GetSourceWorkerPodUid() {
+			return nil, status.Errorf(codes.FailedPrecondition, "source actor %s is not running on worker %s", srcUID, req.GetSourceWorkerPodUid())
+		}
+		if len(a.checkpointCaps) > 0 {
+			caps = &ateletpb.SnapshotCapabilities{Required: slices.Clone(a.checkpointCaps)}
+		}
+	} else {
+		local := a.localSnapshotByActorUID[srcUID]
+		if local.GetSnapshot().GetSnapshotUuid() != req.GetSourceSnapshotUuid() {
+			return nil, status.Errorf(codes.NotFound, "source actor %s has no local snapshot %s", srcUID, req.GetSourceSnapshotUuid())
+		}
+		caps = proto.CloneOf(local.GetCapabilities())
+	}
+
+	report := &ateletpb.SnapshotReport{
+		Snapshot:     proto.CloneOf(dstSnap),
+		Capabilities: caps,
+	}
+	switch req.GetUploadConfig().GetMode() {
+	case ateletpb.UploadMode_UPLOAD_MODE_DEFERRED:
+		a.localSnapshotByActorUID[dstUID] = report
+		return &ateletpb.ForkSnapshotResponse{
+			State: &ateletpb.ActorSnapshotState{LatestLocal: proto.CloneOf(report)},
+		}, nil
+	case ateletpb.UploadMode_UPLOAD_MODE_IMMEDIATE:
+		if err := a.objectStore.writeSnapshot(dstSnap.GetObject().GetSnapshotUri(), snapshotObjects...); err != nil {
+			return nil, status.Errorf(codes.Internal, "while uploading forked snapshot: %v", err)
+		}
+		return &ateletpb.ForkSnapshotResponse{
+			State: &ateletpb.ActorSnapshotState{LatestDurable: proto.CloneOf(report)},
+		}, nil
+	default:
+		return nil, status.Errorf(codes.InvalidArgument, "unsupported upload mode %v", req.GetUploadConfig().GetMode())
+	}
 }

@@ -31,6 +31,11 @@ func ValidateCreateActorRequest(ctx context.Context, gates *preview.Gates, req *
 	return Validate_CreateActorRequest(ctx, op, nil, req, nil)
 }
 
+func ValidateForkActorRequest(ctx context.Context, gates *preview.Gates, req *ateapi.ForkActorRequest) field.ErrorList {
+	op := MakeCreateOp(ctx, gates)
+	return Validate_ForkActorRequest(ctx, op, nil, req, nil)
+}
+
 func ValidateGetActorRequest(ctx context.Context, gates *preview.Gates, req *ateapi.GetActorRequest) field.ErrorList {
 	// Call the generated validation.
 	op := MakeCreateOp(ctx, gates)
@@ -130,6 +135,22 @@ func ValidateCustom_UpdateActorRequest_Actor(ctx context.Context, op operation.O
 	// metadata. What we need is something like:
 	//   +k8s:subfield(metadata)=+k8s:validateType
 	return Validate_ResourceMetadata(ctx, op, fldPath.Child("metadata"), actor.Metadata, nil)
+}
+
+func ValidateCustom_ForkActorRequest(_ context.Context, _ operation.Operation, p *field.Path, req, _ *ateapi.ForkActorRequest) field.ErrorList {
+	var errs field.ErrorList
+	src := req.GetSourceActor()
+	dstMeta := req.GetActor().GetMetadata()
+	if src.GetAtespace() != "" && dstMeta.GetAtespace() != "" && src.GetAtespace() != dstMeta.GetAtespace() {
+		errs = append(errs, field.Invalid(p.Child("actor", "metadata", "atespace"), dstMeta.GetAtespace(), "must match source_actor.atespace"))
+	}
+	if src.GetAtespace() != "" && src.GetAtespace() == dstMeta.GetAtespace() && src.GetName() != "" && src.GetName() == dstMeta.GetName() {
+		errs = append(errs, field.Invalid(p.Child("actor", "metadata", "name"), dstMeta.GetName(), "must differ from source_actor.name"))
+	}
+	if req.GetActor().GetSourceTag() != nil {
+		errs = append(errs, field.Forbidden(p.Child("actor", "source_tag"), "cannot be set on ForkActor"))
+	}
+	return errs
 }
 
 // This is needed because DV doesn't have a standard format for IP addresses yet.

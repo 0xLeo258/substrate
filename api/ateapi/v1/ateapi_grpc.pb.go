@@ -35,6 +35,7 @@ const _ = grpc.SupportPackageIsVersion9
 const (
 	Control_GetActor_FullMethodName                            = "/substrate.ateapi.v1.Control/GetActor"
 	Control_CreateActor_FullMethodName                         = "/substrate.ateapi.v1.Control/CreateActor"
+	Control_ForkActor_FullMethodName                           = "/substrate.ateapi.v1.Control/ForkActor"
 	Control_UpdateActor_FullMethodName                         = "/substrate.ateapi.v1.Control/UpdateActor"
 	Control_SuspendActor_FullMethodName                        = "/substrate.ateapi.v1.Control/SuspendActor"
 	Control_ResumeActor_FullMethodName                         = "/substrate.ateapi.v1.Control/ResumeActor"
@@ -104,6 +105,16 @@ type ControlClient interface {
 	GetActor(ctx context.Context, in *GetActorRequest, opts ...grpc.CallOption) (*Actor, error)
 	// Create a new Actor deriving from a given ActorTemplate.
 	CreateActor(ctx context.Context, in *CreateActorRequest, opts ...grpc.CallOption) (*Actor, error)
+	// Fork an existing `ACTOR_STATE_RUNNING` or `ACTOR_STATE_SUSPENDED` Actor
+	// into a new independent Actor.
+	//
+	// A running source actor stays running without interruption. When capacity
+	// exists on the source actor's node, the branch is cloned from a node-local
+	// copy-on-write snapshot without an object-storage round-trip; when that node
+	// is full, the snapshot is uploaded to object storage and the branch
+	// schedules onto another eligible node. The branch starts without an
+	// EgressPolicy.
+	ForkActor(ctx context.Context, in *ForkActorRequest, opts ...grpc.CallOption) (*ForkActorResponse, error)
 	// Update mutable fields on an existing Actor.
 	UpdateActor(ctx context.Context, in *UpdateActorRequest, opts ...grpc.CallOption) (*Actor, error)
 	// Suspend a given actor to a new snapshot. A running actor is checkpointed
@@ -283,6 +294,16 @@ func (c *controlClient) CreateActor(ctx context.Context, in *CreateActorRequest,
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(Actor)
 	err := c.cc.Invoke(ctx, Control_CreateActor_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *controlClient) ForkActor(ctx context.Context, in *ForkActorRequest, opts ...grpc.CallOption) (*ForkActorResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ForkActorResponse)
+	err := c.cc.Invoke(ctx, Control_ForkActor_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -869,6 +890,16 @@ type ControlServer interface {
 	GetActor(context.Context, *GetActorRequest) (*Actor, error)
 	// Create a new Actor deriving from a given ActorTemplate.
 	CreateActor(context.Context, *CreateActorRequest) (*Actor, error)
+	// Fork an existing `ACTOR_STATE_RUNNING` or `ACTOR_STATE_SUSPENDED` Actor
+	// into a new independent Actor.
+	//
+	// A running source actor stays running without interruption. When capacity
+	// exists on the source actor's node, the branch is cloned from a node-local
+	// copy-on-write snapshot without an object-storage round-trip; when that node
+	// is full, the snapshot is uploaded to object storage and the branch
+	// schedules onto another eligible node. The branch starts without an
+	// EgressPolicy.
+	ForkActor(context.Context, *ForkActorRequest) (*ForkActorResponse, error)
 	// Update mutable fields on an existing Actor.
 	UpdateActor(context.Context, *UpdateActorRequest) (*Actor, error)
 	// Suspend a given actor to a new snapshot. A running actor is checkpointed
@@ -1039,6 +1070,9 @@ func (UnimplementedControlServer) GetActor(context.Context, *GetActorRequest) (*
 }
 func (UnimplementedControlServer) CreateActor(context.Context, *CreateActorRequest) (*Actor, error) {
 	return nil, status.Error(codes.Unimplemented, "method CreateActor not implemented")
+}
+func (UnimplementedControlServer) ForkActor(context.Context, *ForkActorRequest) (*ForkActorResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ForkActor not implemented")
 }
 func (UnimplementedControlServer) UpdateActor(context.Context, *UpdateActorRequest) (*Actor, error) {
 	return nil, status.Error(codes.Unimplemented, "method UpdateActor not implemented")
@@ -1264,6 +1298,24 @@ func _Control_CreateActor_Handler(srv interface{}, ctx context.Context, dec func
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
 		return srv.(ControlServer).CreateActor(ctx, req.(*CreateActorRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _Control_ForkActor_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ForkActorRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(ControlServer).ForkActor(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Control_ForkActor_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(ControlServer).ForkActor(ctx, req.(*ForkActorRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -2308,6 +2360,10 @@ var Control_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "CreateActor",
 			Handler:    _Control_CreateActor_Handler,
+		},
+		{
+			MethodName: "ForkActor",
+			Handler:    _Control_ForkActor_Handler,
 		},
 		{
 			MethodName: "UpdateActor",

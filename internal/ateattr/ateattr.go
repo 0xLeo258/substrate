@@ -345,6 +345,7 @@ const (
 // serves.
 const (
 	OperationCreate  = "create"
+	OperationFork    = "fork"
 	OperationResume  = "resume"
 	OperationSuspend = "suspend"
 	OperationDelete  = "delete"
@@ -355,6 +356,7 @@ const (
 // AllOperations lists all registered bounded actor lifecycle operations.
 var AllOperations = []string{
 	OperationCreate,
+	OperationFork,
 	OperationResume,
 	OperationSuspend,
 	OperationDelete,

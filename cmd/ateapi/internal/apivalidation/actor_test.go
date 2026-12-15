@@ -1348,3 +1348,83 @@ func TestValidateMintActorJWTRequest(t *testing.T) {
 		})
 	}
 }
+
+func TestValidateForkActorRequest(t *testing.T) {
+	validReq := func(mods ...func(*ateapi.ForkActorRequest)) *ateapi.ForkActorRequest {
+		r := &ateapi.ForkActorRequest{
+			SourceActor: &ateapi.ObjectRef{Atespace: "ns1", Name: "parent"},
+			Actor: &ateapi.Actor{
+				Metadata:      &ateapi.ResourceMetadata{Atespace: "ns1", Name: "branch"},
+				ActorTemplate: &ateapi.ObjectRef{Atespace: "ns1", Name: "tmpl"},
+			},
+		}
+		for _, m := range mods {
+			m(r)
+		}
+		return r
+	}
+	tests := []struct {
+		name string
+		req  *ateapi.ForkActorRequest
+		want field.ErrorList
+	}{
+		{name: "valid", req: validReq()},
+		{
+			name: "valid with options and suspend",
+			req: validReq(func(r *ateapi.ForkActorRequest) {
+				r.Suspend = true
+				r.Options = &ateapi.ForkActorRequest_Options{
+					Version: 2,
+					Uid:     "12345678-1234-1234-1234-123456789abc",
+				}
+			}),
+		},
+		{
+			name: "missing actor_template",
+			req:  validReq(func(r *ateapi.ForkActorRequest) { r.Actor.ActorTemplate = nil }),
+			want: field.ErrorList{field.Required(field.NewPath("actor", "actor_template"), "")},
+		},
+		{
+			name: "missing actor_template.atespace",
+			req:  validReq(func(r *ateapi.ForkActorRequest) { r.Actor.ActorTemplate.Atespace = "" }),
+			want: field.ErrorList{field.Required(field.NewPath("actor", "actor_template", "atespace"), "")},
+		},
+		{
+			name: "mismatched atespace",
+			req:  validReq(func(r *ateapi.ForkActorRequest) { r.Actor.Metadata.Atespace = "ns2" }),
+			want: field.ErrorList{field.Invalid(field.NewPath("actor", "metadata", "atespace"), "ns2", "")},
+		},
+		{
+			name: "self fork",
+			req:  validReq(func(r *ateapi.ForkActorRequest) { r.Actor.Metadata.Name = "parent" }),
+			want: field.ErrorList{field.Invalid(field.NewPath("actor", "metadata", "name"), "parent", "")},
+		},
+		{
+			name: "source_tag forbidden",
+			req: validReq(func(r *ateapi.ForkActorRequest) {
+				r.Actor.SourceTag = &ateapi.ObjectRef{Atespace: "ns1", Name: "v1"}
+			}),
+			want: field.ErrorList{field.Forbidden(field.NewPath("actor", "source_tag"), "")},
+		},
+		{
+			name: "negative version guard",
+			req: validReq(func(r *ateapi.ForkActorRequest) {
+				r.Options = &ateapi.ForkActorRequest_Options{Version: -1}
+			}),
+			want: field.ErrorList{field.Invalid(field.NewPath("options", "version"), int64(-1), "").WithOrigin("minimum")},
+		},
+		{
+			name: "invalid uid guard",
+			req: validReq(func(r *ateapi.ForkActorRequest) {
+				r.Options = &ateapi.ForkActorRequest_Options{Uid: "not-a-uuid"}
+			}),
+			want: field.ErrorList{field.Invalid(field.NewPath("options", "uid"), "not-a-uuid", "").WithOrigin("format=k8s-uuid")},
+		},
+	}
+	gates := preview.NewForTest(t, string(preview.GateActorFork))
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assertValidateErr(t, ValidateForkActorRequest(context.Background(), gates, tt.req), tt.want)
+		})
+	}
+}

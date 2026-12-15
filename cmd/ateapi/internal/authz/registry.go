@@ -289,6 +289,13 @@ var defaultRPCPermissions = map[string]rpcRule{
 	ateapi.Control_RevertActor_FullMethodName: rule(checksOf(func(r *ateapi.RevertActorRequest) ([]check, field.ErrorList) {
 		return onActor(RelationCanRevert, r.GetActor(), field.NewPath("actor"))
 	})),
+	ateapi.Control_ForkActor_FullMethodName: rule(checksOf(func(r *ateapi.ForkActorRequest) ([]check, field.ErrorList) {
+		srcChecks, srcErrs := onActor(RelationCanFork, r.GetSourceActor(), field.NewPath("source_actor"))
+		dstChecks, dstErrs := onAtespace(RelationCanCreateActor, r.GetActor().GetMetadata().GetAtespace(), field.NewPath("actor", "metadata", "atespace"))
+		checks, errs := both(srcChecks, srcErrs, dstChecks, dstErrs)
+		tmplChecks, tmplErrs := onActorTemplate(RelationCanUseTemplate, r.GetActor().GetActorTemplate(), field.NewPath("actor", "actor_template"))
+		return both(checks, errs, tmplChecks, tmplErrs)
+	})),
 
 	// Actor egress policies.
 	//

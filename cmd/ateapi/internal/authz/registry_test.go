@@ -189,6 +189,22 @@ func TestDefaultRPCPermissions(t *testing.T) {
 			req:        &ateapi.RevertActorRequest{Actor: actorRef},
 			want:       []check{{RelationCanRevert, "actor:team-a/runner"}},
 		},
+		{
+			name:       "ForkActor checks source actor, target atespace, and template",
+			fullMethod: ateapi.Control_ForkActor_FullMethodName,
+			req: &ateapi.ForkActorRequest{
+				SourceActor: actorRef,
+				Actor: &ateapi.Actor{
+					Metadata:      &ateapi.ResourceMetadata{Atespace: "team-a", Name: "branch"},
+					ActorTemplate: sharedTemplate,
+				},
+			},
+			want: []check{
+				{RelationCanFork, "actor:team-a/runner"},
+				{RelationCanCreateActor, "atespace:team-a"},
+				{RelationCanUseTemplate, "actor_template:shared/tmpl"},
+			},
+		},
 
 		// Actor egress policies.
 		{
@@ -634,6 +650,23 @@ func TestDefaultRPCPermissions_MalformedIdentifierFailsClosed(t *testing.T) {
 			fullMethod: ateapi.Control_RevertActor_FullMethodName,
 			req:        &ateapi.RevertActorRequest{Actor: &ateapi.ObjectRef{Atespace: "team/a", Name: "runner"}},
 			wantField:  "actor.atespace",
+		},
+		{
+			name:       "ForkActor without a template",
+			fullMethod: ateapi.Control_ForkActor_FullMethodName,
+			req: &ateapi.ForkActorRequest{
+				SourceActor: &ateapi.ObjectRef{Atespace: "team-a", Name: "parent"},
+				Actor:       &ateapi.Actor{Metadata: actorMeta},
+			},
+			wantField: "actor.actor_template.atespace",
+		},
+		{
+			name:       "ForkActor without source_actor",
+			fullMethod: ateapi.Control_ForkActor_FullMethodName,
+			req: &ateapi.ForkActorRequest{
+				Actor: &ateapi.Actor{Metadata: actorMeta, ActorTemplate: template},
+			},
+			wantField: "source_actor.atespace",
 		},
 		{
 			name:       "GetActorEgressPolicy without an atespace",
