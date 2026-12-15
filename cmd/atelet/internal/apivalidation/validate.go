@@ -74,6 +74,39 @@ func ValidateDetachActorRequest(ctx context.Context, req *ateletpb.DetachActorRe
 	return Validate_DetachActorRequest(ctx, operation.Operation{Type: operation.Create}, nil, req, nil)
 }
 
+// ValidateForkSnapshotRequest runs the generated validation for req.
+func ValidateForkSnapshotRequest(ctx context.Context, req *ateletpb.ForkSnapshotRequest) field.ErrorList {
+	return Validate_ForkSnapshotRequest(ctx, operation.Operation{Type: operation.Create}, nil, req, nil)
+}
+
+func ValidateCustom_ForkSnapshotRequest(_ context.Context, _ operation.Operation, fldPath *field.Path, req, _ *ateletpb.ForkSnapshotRequest) field.ErrorList {
+	if req == nil {
+		return nil
+	}
+	var errs field.ErrorList
+	if req.GetSourceActorUid() != "" && req.GetSourceActorUid() == req.GetTargetActorUid() {
+		errs = append(errs, field.Invalid(fldPath.Child("target_actor_uid"), req.GetTargetActorUid(), "must differ from source_actor_uid"))
+	}
+	switch {
+	case req.GetSourceWorkerPodUid() == "" && req.GetSourceSnapshotUuid() == "":
+		errs = append(errs, field.Required(fldPath.Child("source_snapshot_uuid"), "required when source_worker_pod_uid is empty"))
+	case req.GetSourceWorkerPodUid() != "" && req.GetSourceSnapshotUuid() != "":
+		errs = append(errs, field.Forbidden(fldPath.Child("source_snapshot_uuid"), "cannot be set when source_worker_pod_uid is set"))
+	}
+	if req.GetSourceWorkerPodUid() != "" {
+		if req.GetSourceSpec() == nil {
+			errs = append(errs, field.Required(fldPath.Child("source_spec"), "required when source_worker_pod_uid is set"))
+		}
+		if req.GetActorTemplateAtespace() == "" {
+			errs = append(errs, field.Required(fldPath.Child("actor_template_atespace"), "required when source_worker_pod_uid is set"))
+		}
+		if req.GetActorTemplateName() == "" {
+			errs = append(errs, field.Required(fldPath.Child("actor_template_name"), "required when source_worker_pod_uid is set"))
+		}
+	}
+	return errs
+}
+
 // ValidateSetWorkerSandboxRuntimesRequest runs the generated validation for req.
 func ValidateSetWorkerSandboxRuntimesRequest(ctx context.Context, req *ateletpb.SetWorkerSandboxRuntimesRequest) field.ErrorList {
 	return Validate_SetWorkerSandboxRuntimesRequest(ctx, operation.Operation{Type: operation.Create}, nil, req, nil)

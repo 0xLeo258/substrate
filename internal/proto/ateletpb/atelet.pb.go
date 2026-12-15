@@ -4652,6 +4652,224 @@ func (x *DetachActorResponse) GetState() *ActorSnapshotState {
 	return nil
 }
 
+// +k8s:customValidation # distinct source/target UIDs; mutually exclusive live worker vs local snapshot
+type ForkSnapshotRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// +k8s:required
+	// +k8s:format=k8s-short-name
+	Atespace string `protobuf:"bytes,1,opt,name=atespace,proto3" json:"atespace,omitempty"`
+	// +k8s:required
+	// +k8s:format=k8s-short-name
+	SourceActorName string `protobuf:"bytes,2,opt,name=source_actor_name,json=sourceActorName,proto3" json:"source_actor_name,omitempty"`
+	// +k8s:required
+	// +k8s:format=k8s-uuid
+	SourceActorUid string `protobuf:"bytes,3,opt,name=source_actor_uid,json=sourceActorUid,proto3" json:"source_actor_uid,omitempty"`
+	// Set when the source actor is currently RUNNING on this node: atelet
+	// captures a live leave_running checkpoint from this worker into a
+	// staging directory without unmounting or resetting the source actor.
+	// Empty when the source actor is SUSPENDED and holds source_snapshot_uuid
+	// locally.
+	//
+	// +k8s:optional
+	// +k8s:format=k8s-uuid
+	SourceWorkerPodUid string `protobuf:"bytes,4,opt,name=source_worker_pod_uid,json=sourceWorkerPodUid,proto3" json:"source_worker_pod_uid,omitempty"`
+	// Required when source_worker_pod_uid is empty: names the committed local
+	// snapshot of the source actor to clone.
+	//
+	// +k8s:optional
+	// +k8s:format=k8s-short-name
+	SourceSnapshotUuid string `protobuf:"bytes,5,opt,name=source_snapshot_uuid,json=sourceSnapshotUuid,proto3" json:"source_snapshot_uuid,omitempty"`
+	// Required when source_worker_pod_uid is set so the worker can capture
+	// container filesystems and durable volumes.
+	//
+	// +k8s:optional
+	SourceSpec *WorkloadSpec `protobuf:"bytes,6,opt,name=source_spec,json=sourceSpec,proto3" json:"source_spec,omitempty"`
+	// +k8s:optional
+	// +k8s:format=k8s-short-name
+	ActorTemplateAtespace string `protobuf:"bytes,7,opt,name=actor_template_atespace,json=actorTemplateAtespace,proto3" json:"actor_template_atespace,omitempty"`
+	// +k8s:optional
+	// +k8s:format=k8s-short-name
+	ActorTemplateName string `protobuf:"bytes,8,opt,name=actor_template_name,json=actorTemplateName,proto3" json:"actor_template_name,omitempty"`
+	// +k8s:required
+	// +k8s:format=k8s-short-name
+	TargetActorName string `protobuf:"bytes,9,opt,name=target_actor_name,json=targetActorName,proto3" json:"target_actor_name,omitempty"`
+	// +k8s:required
+	// +k8s:format=k8s-uuid
+	TargetActorUid string `protobuf:"bytes,10,opt,name=target_actor_uid,json=targetActorUid,proto3" json:"target_actor_uid,omitempty"`
+	// The initial snapshot to commit for the target branch actor.
+	//
+	// +k8s:required
+	TargetSnapshot *Snapshot `protobuf:"bytes,11,opt,name=target_snapshot,json=targetSnapshot,proto3" json:"target_snapshot,omitempty"`
+	// UPLOAD_MODE_DEFERRED keeps the forked snapshot node-local via CoW
+	// reflink for an immediate same-node Restore; UPLOAD_MODE_IMMEDIATE also
+	// uploads it synchronously to target_snapshot.object so the branch can be
+	// scheduled onto another node when this node is full.
+	//
+	// +k8s:required
+	UploadConfig  *UploadConfig `protobuf:"bytes,12,opt,name=upload_config,json=uploadConfig,proto3" json:"upload_config,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ForkSnapshotRequest) Reset() {
+	*x = ForkSnapshotRequest{}
+	mi := &file_internal_proto_ateletpb_atelet_proto_msgTypes[65]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ForkSnapshotRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ForkSnapshotRequest) ProtoMessage() {}
+
+func (x *ForkSnapshotRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_internal_proto_ateletpb_atelet_proto_msgTypes[65]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ForkSnapshotRequest.ProtoReflect.Descriptor instead.
+func (*ForkSnapshotRequest) Descriptor() ([]byte, []int) {
+	return file_internal_proto_ateletpb_atelet_proto_rawDescGZIP(), []int{65}
+}
+
+func (x *ForkSnapshotRequest) GetAtespace() string {
+	if x != nil {
+		return x.Atespace
+	}
+	return ""
+}
+
+func (x *ForkSnapshotRequest) GetSourceActorName() string {
+	if x != nil {
+		return x.SourceActorName
+	}
+	return ""
+}
+
+func (x *ForkSnapshotRequest) GetSourceActorUid() string {
+	if x != nil {
+		return x.SourceActorUid
+	}
+	return ""
+}
+
+func (x *ForkSnapshotRequest) GetSourceWorkerPodUid() string {
+	if x != nil {
+		return x.SourceWorkerPodUid
+	}
+	return ""
+}
+
+func (x *ForkSnapshotRequest) GetSourceSnapshotUuid() string {
+	if x != nil {
+		return x.SourceSnapshotUuid
+	}
+	return ""
+}
+
+func (x *ForkSnapshotRequest) GetSourceSpec() *WorkloadSpec {
+	if x != nil {
+		return x.SourceSpec
+	}
+	return nil
+}
+
+func (x *ForkSnapshotRequest) GetActorTemplateAtespace() string {
+	if x != nil {
+		return x.ActorTemplateAtespace
+	}
+	return ""
+}
+
+func (x *ForkSnapshotRequest) GetActorTemplateName() string {
+	if x != nil {
+		return x.ActorTemplateName
+	}
+	return ""
+}
+
+func (x *ForkSnapshotRequest) GetTargetActorName() string {
+	if x != nil {
+		return x.TargetActorName
+	}
+	return ""
+}
+
+func (x *ForkSnapshotRequest) GetTargetActorUid() string {
+	if x != nil {
+		return x.TargetActorUid
+	}
+	return ""
+}
+
+func (x *ForkSnapshotRequest) GetTargetSnapshot() *Snapshot {
+	if x != nil {
+		return x.TargetSnapshot
+	}
+	return nil
+}
+
+func (x *ForkSnapshotRequest) GetUploadConfig() *UploadConfig {
+	if x != nil {
+		return x.UploadConfig
+	}
+	return nil
+}
+
+type ForkSnapshotResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The target branch actor's snapshot state after the fork commits.
+	State         *ActorSnapshotState `protobuf:"bytes,1,opt,name=state,proto3" json:"state,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ForkSnapshotResponse) Reset() {
+	*x = ForkSnapshotResponse{}
+	mi := &file_internal_proto_ateletpb_atelet_proto_msgTypes[66]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ForkSnapshotResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ForkSnapshotResponse) ProtoMessage() {}
+
+func (x *ForkSnapshotResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_internal_proto_ateletpb_atelet_proto_msgTypes[66]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ForkSnapshotResponse.ProtoReflect.Descriptor instead.
+func (*ForkSnapshotResponse) Descriptor() ([]byte, []int) {
+	return file_internal_proto_ateletpb_atelet_proto_rawDescGZIP(), []int{66}
+}
+
+func (x *ForkSnapshotResponse) GetState() *ActorSnapshotState {
+	if x != nil {
+		return x.State
+	}
+	return nil
+}
+
 var File_internal_proto_ateletpb_atelet_proto protoreflect.FileDescriptor
 
 const file_internal_proto_ateletpb_atelet_proto_rawDesc = "" +
@@ -4921,6 +5139,23 @@ const file_internal_proto_ateletpb_atelet_proto_rawDesc = "" +
 	"actor_name\x18\x02 \x01(\tR\tactorName\x12\x1b\n" +
 	"\tactor_uid\x18\x03 \x01(\tR\bactorUid\"G\n" +
 	"\x13DetachActorResponse\x120\n" +
+	"\x05state\x18\x01 \x01(\v2\x1a.atelet.ActorSnapshotStateR\x05state\"\xd7\x04\n" +
+	"\x13ForkSnapshotRequest\x12\x1a\n" +
+	"\batespace\x18\x01 \x01(\tR\batespace\x12*\n" +
+	"\x11source_actor_name\x18\x02 \x01(\tR\x0fsourceActorName\x12(\n" +
+	"\x10source_actor_uid\x18\x03 \x01(\tR\x0esourceActorUid\x121\n" +
+	"\x15source_worker_pod_uid\x18\x04 \x01(\tR\x12sourceWorkerPodUid\x120\n" +
+	"\x14source_snapshot_uuid\x18\x05 \x01(\tR\x12sourceSnapshotUuid\x125\n" +
+	"\vsource_spec\x18\x06 \x01(\v2\x14.atelet.WorkloadSpecR\n" +
+	"sourceSpec\x126\n" +
+	"\x17actor_template_atespace\x18\a \x01(\tR\x15actorTemplateAtespace\x12.\n" +
+	"\x13actor_template_name\x18\b \x01(\tR\x11actorTemplateName\x12*\n" +
+	"\x11target_actor_name\x18\t \x01(\tR\x0ftargetActorName\x12(\n" +
+	"\x10target_actor_uid\x18\n" +
+	" \x01(\tR\x0etargetActorUid\x129\n" +
+	"\x0ftarget_snapshot\x18\v \x01(\v2\x10.atelet.SnapshotR\x0etargetSnapshot\x129\n" +
+	"\rupload_config\x18\f \x01(\v2\x14.atelet.UploadConfigR\fuploadConfig\"H\n" +
+	"\x14ForkSnapshotResponse\x120\n" +
 	"\x05state\x18\x01 \x01(\v2\x1a.atelet.ActorSnapshotStateR\x05state*\x9a\x01\n" +
 	"\x12ActorMetadataField\x12$\n" +
 	" ACTOR_METADATA_FIELD_UNSPECIFIED\x10\x00\x12\x1d\n" +
@@ -4948,7 +5183,7 @@ const file_internal_proto_ateletpb_atelet_proto_rawDesc = "" +
 	"\x18SetWorkerSandboxRuntimes\x12'.atelet.SetWorkerSandboxRuntimesRequest\x1a(.atelet.SetWorkerSandboxRuntimesResponse\"\x00\x12`\n" +
 	"\x13RequestActorSuspend\x12\".atelet.RequestActorSuspendRequest\x1a#.atelet.RequestActorSuspendResponse\"\x00\x12c\n" +
 	"\x14GetActorEgressPolicy\x12#.atelet.GetActorEgressPolicyRequest\x1a$.atelet.GetActorEgressPolicyResponse\"\x00\x12]\n" +
-	"\x12ReportActorCrashed\x12!.atelet.ReportActorCrashedRequest\x1a\".atelet.ReportActorCrashedResponse\"\x002\xa3\x03\n" +
+	"\x12ReportActorCrashed\x12!.atelet.ReportActorCrashedRequest\x1a\".atelet.ReportActorCrashedResponse\"\x002\xf0\x03\n" +
 	"\x06Atelet\x120\n" +
 	"\x03Run\x12\x12.atelet.RunRequest\x1a\x13.atelet.RunResponse\"\x00\x12E\n" +
 	"\n" +
@@ -4956,7 +5191,8 @@ const file_internal_proto_ateletpb_atelet_proto_rawDesc = "" +
 	"\aRestore\x12\x16.atelet.RestoreRequest\x1a\x17.atelet.RestoreResponse\"\x00\x12T\n" +
 	"\x0fPromoteSnapshot\x12\x1e.atelet.PromoteSnapshotRequest\x1a\x1f.atelet.PromoteSnapshotResponse\"\x00\x12H\n" +
 	"\vDetachActor\x12\x1a.atelet.DetachActorRequest\x1a\x1b.atelet.DetachActorResponse\"\x00\x12B\n" +
-	"\tTerminate\x12\x18.atelet.TerminateRequest\x1a\x19.atelet.TerminateResponse\"\x00B.Z,go.ate.dev/substrate/internal/proto/ateletpbb\x06proto3"
+	"\tTerminate\x12\x18.atelet.TerminateRequest\x1a\x19.atelet.TerminateResponse\"\x00\x12K\n" +
+	"\fForkSnapshot\x12\x1b.atelet.ForkSnapshotRequest\x1a\x1c.atelet.ForkSnapshotResponse\"\x00B.Z,go.ate.dev/substrate/internal/proto/ateletpbb\x06proto3"
 
 var (
 	file_internal_proto_ateletpb_atelet_proto_rawDescOnce sync.Once
@@ -4971,7 +5207,7 @@ func file_internal_proto_ateletpb_atelet_proto_rawDescGZIP() []byte {
 }
 
 var file_internal_proto_ateletpb_atelet_proto_enumTypes = make([]protoimpl.EnumInfo, 4)
-var file_internal_proto_ateletpb_atelet_proto_msgTypes = make([]protoimpl.MessageInfo, 67)
+var file_internal_proto_ateletpb_atelet_proto_msgTypes = make([]protoimpl.MessageInfo, 69)
 var file_internal_proto_ateletpb_atelet_proto_goTypes = []any{
 	(ActorMetadataField)(0),                  // 0: atelet.ActorMetadataField
 	(SnapshotFidelity)(0),                    // 1: atelet.SnapshotFidelity
@@ -5042,9 +5278,11 @@ var file_internal_proto_ateletpb_atelet_proto_goTypes = []any{
 	(*PromoteSnapshotResponse)(nil),          // 66: atelet.PromoteSnapshotResponse
 	(*DetachActorRequest)(nil),               // 67: atelet.DetachActorRequest
 	(*DetachActorResponse)(nil),              // 68: atelet.DetachActorResponse
-	nil,                                      // 69: atelet.ExternalVolumeSource.VolumeContextEntry
-	nil,                                      // 70: atelet.ExternalVolumeSource.PublishContextEntry
-	(*timestamppb.Timestamp)(nil),            // 71: google.protobuf.Timestamp
+	(*ForkSnapshotRequest)(nil),              // 69: atelet.ForkSnapshotRequest
+	(*ForkSnapshotResponse)(nil),             // 70: atelet.ForkSnapshotResponse
+	nil,                                      // 71: atelet.ExternalVolumeSource.VolumeContextEntry
+	nil,                                      // 72: atelet.ExternalVolumeSource.PublishContextEntry
+	(*timestamppb.Timestamp)(nil),            // 73: google.protobuf.Timestamp
 }
 var file_internal_proto_ateletpb_atelet_proto_depIdxs = []int32{
 	16, // 0: atelet.RegisterWorkerRequest.capacity:type_name -> atelet.WorkerResources
@@ -5071,8 +5309,8 @@ var file_internal_proto_ateletpb_atelet_proto_depIdxs = []int32{
 	13, // 21: atelet.RunRequest.sandbox_runtime:type_name -> atelet.ActorSandboxRuntime
 	48, // 22: atelet.WorkloadSpec.containers:type_name -> atelet.Container
 	46, // 23: atelet.WorkloadSpec.volumes:type_name -> atelet.Volume
-	69, // 24: atelet.ExternalVolumeSource.volume_context:type_name -> atelet.ExternalVolumeSource.VolumeContextEntry
-	70, // 25: atelet.ExternalVolumeSource.publish_context:type_name -> atelet.ExternalVolumeSource.PublishContextEntry
+	71, // 24: atelet.ExternalVolumeSource.volume_context:type_name -> atelet.ExternalVolumeSource.VolumeContextEntry
+	72, // 25: atelet.ExternalVolumeSource.publish_context:type_name -> atelet.ExternalVolumeSource.PublishContextEntry
 	0,  // 26: atelet.ActorMetadataItem.field:type_name -> atelet.ActorMetadataField
 	41, // 27: atelet.ActorMetadataDataSource.items:type_name -> atelet.ActorMetadataItem
 	42, // 28: atelet.SystemInfoDataSource.actor_metadata:type_name -> atelet.ActorMetadataDataSource
@@ -5093,13 +5331,13 @@ var file_internal_proto_ateletpb_atelet_proto_depIdxs = []int32{
 	1,  // 43: atelet.Snapshot.fidelity:type_name -> atelet.SnapshotFidelity
 	55, // 44: atelet.Snapshot.object:type_name -> atelet.ObjectStorage
 	56, // 45: atelet.SnapshotReport.snapshot:type_name -> atelet.Snapshot
-	71, // 46: atelet.SnapshotReport.local_commit_time:type_name -> google.protobuf.Timestamp
-	71, // 47: atelet.SnapshotReport.durable_complete_time:type_name -> google.protobuf.Timestamp
+	73, // 46: atelet.SnapshotReport.local_commit_time:type_name -> google.protobuf.Timestamp
+	73, // 47: atelet.SnapshotReport.durable_complete_time:type_name -> google.protobuf.Timestamp
 	58, // 48: atelet.SnapshotReport.capabilities:type_name -> atelet.SnapshotCapabilities
 	57, // 49: atelet.ActorSnapshotState.latest_local:type_name -> atelet.SnapshotReport
 	57, // 50: atelet.ActorSnapshotState.uploading:type_name -> atelet.SnapshotReport
 	57, // 51: atelet.ActorSnapshotState.latest_durable:type_name -> atelet.SnapshotReport
-	71, // 52: atelet.ActorSnapshotState.upload_due_time:type_name -> google.protobuf.Timestamp
+	73, // 52: atelet.ActorSnapshotState.upload_due_time:type_name -> google.protobuf.Timestamp
 	3,  // 53: atelet.UploadConfig.mode:type_name -> atelet.UploadMode
 	37, // 54: atelet.CheckpointRequest.spec:type_name -> atelet.WorkloadSpec
 	56, // 55: atelet.CheckpointRequest.snapshot:type_name -> atelet.Snapshot
@@ -5113,37 +5351,43 @@ var file_internal_proto_ateletpb_atelet_proto_depIdxs = []int32{
 	56, // 63: atelet.PromoteSnapshotRequest.snapshot:type_name -> atelet.Snapshot
 	59, // 64: atelet.PromoteSnapshotResponse.state:type_name -> atelet.ActorSnapshotState
 	59, // 65: atelet.DetachActorResponse.state:type_name -> atelet.ActorSnapshotState
-	31, // 66: atelet.WorkerSupport.MintActorCertificate:input_type -> atelet.MintActorCertificateRequest
-	4,  // 67: atelet.WorkerSupport.AcquireWorkerEpoch:input_type -> atelet.AcquireWorkerEpochRequest
-	6,  // 68: atelet.WorkerSupport.RegisterWorker:input_type -> atelet.RegisterWorkerRequest
-	7,  // 69: atelet.WorkerSupport.SetWorkerSandboxRuntimes:input_type -> atelet.SetWorkerSandboxRuntimesRequest
-	20, // 70: atelet.WorkerSupport.RequestActorSuspend:input_type -> atelet.RequestActorSuspendRequest
-	24, // 71: atelet.WorkerSupport.GetActorEgressPolicy:input_type -> atelet.GetActorEgressPolicyRequest
-	22, // 72: atelet.WorkerSupport.ReportActorCrashed:input_type -> atelet.ReportActorCrashedRequest
-	35, // 73: atelet.Atelet.Run:input_type -> atelet.RunRequest
-	61, // 74: atelet.Atelet.Checkpoint:input_type -> atelet.CheckpointRequest
-	63, // 75: atelet.Atelet.Restore:input_type -> atelet.RestoreRequest
-	65, // 76: atelet.Atelet.PromoteSnapshot:input_type -> atelet.PromoteSnapshotRequest
-	67, // 77: atelet.Atelet.DetachActor:input_type -> atelet.DetachActorRequest
-	33, // 78: atelet.Atelet.Terminate:input_type -> atelet.TerminateRequest
-	32, // 79: atelet.WorkerSupport.MintActorCertificate:output_type -> atelet.MintActorCertificateResponse
-	5,  // 80: atelet.WorkerSupport.AcquireWorkerEpoch:output_type -> atelet.AcquireWorkerEpochResponse
-	19, // 81: atelet.WorkerSupport.RegisterWorker:output_type -> atelet.RegisterWorkerResponse
-	8,  // 82: atelet.WorkerSupport.SetWorkerSandboxRuntimes:output_type -> atelet.SetWorkerSandboxRuntimesResponse
-	21, // 83: atelet.WorkerSupport.RequestActorSuspend:output_type -> atelet.RequestActorSuspendResponse
-	25, // 84: atelet.WorkerSupport.GetActorEgressPolicy:output_type -> atelet.GetActorEgressPolicyResponse
-	23, // 85: atelet.WorkerSupport.ReportActorCrashed:output_type -> atelet.ReportActorCrashedResponse
-	54, // 86: atelet.Atelet.Run:output_type -> atelet.RunResponse
-	62, // 87: atelet.Atelet.Checkpoint:output_type -> atelet.CheckpointResponse
-	64, // 88: atelet.Atelet.Restore:output_type -> atelet.RestoreResponse
-	66, // 89: atelet.Atelet.PromoteSnapshot:output_type -> atelet.PromoteSnapshotResponse
-	68, // 90: atelet.Atelet.DetachActor:output_type -> atelet.DetachActorResponse
-	34, // 91: atelet.Atelet.Terminate:output_type -> atelet.TerminateResponse
-	79, // [79:92] is the sub-list for method output_type
-	66, // [66:79] is the sub-list for method input_type
-	66, // [66:66] is the sub-list for extension type_name
-	66, // [66:66] is the sub-list for extension extendee
-	0,  // [0:66] is the sub-list for field type_name
+	37, // 66: atelet.ForkSnapshotRequest.source_spec:type_name -> atelet.WorkloadSpec
+	56, // 67: atelet.ForkSnapshotRequest.target_snapshot:type_name -> atelet.Snapshot
+	60, // 68: atelet.ForkSnapshotRequest.upload_config:type_name -> atelet.UploadConfig
+	59, // 69: atelet.ForkSnapshotResponse.state:type_name -> atelet.ActorSnapshotState
+	31, // 70: atelet.WorkerSupport.MintActorCertificate:input_type -> atelet.MintActorCertificateRequest
+	4,  // 71: atelet.WorkerSupport.AcquireWorkerEpoch:input_type -> atelet.AcquireWorkerEpochRequest
+	6,  // 72: atelet.WorkerSupport.RegisterWorker:input_type -> atelet.RegisterWorkerRequest
+	7,  // 73: atelet.WorkerSupport.SetWorkerSandboxRuntimes:input_type -> atelet.SetWorkerSandboxRuntimesRequest
+	20, // 74: atelet.WorkerSupport.RequestActorSuspend:input_type -> atelet.RequestActorSuspendRequest
+	24, // 75: atelet.WorkerSupport.GetActorEgressPolicy:input_type -> atelet.GetActorEgressPolicyRequest
+	22, // 76: atelet.WorkerSupport.ReportActorCrashed:input_type -> atelet.ReportActorCrashedRequest
+	35, // 77: atelet.Atelet.Run:input_type -> atelet.RunRequest
+	61, // 78: atelet.Atelet.Checkpoint:input_type -> atelet.CheckpointRequest
+	63, // 79: atelet.Atelet.Restore:input_type -> atelet.RestoreRequest
+	65, // 80: atelet.Atelet.PromoteSnapshot:input_type -> atelet.PromoteSnapshotRequest
+	67, // 81: atelet.Atelet.DetachActor:input_type -> atelet.DetachActorRequest
+	33, // 82: atelet.Atelet.Terminate:input_type -> atelet.TerminateRequest
+	69, // 83: atelet.Atelet.ForkSnapshot:input_type -> atelet.ForkSnapshotRequest
+	32, // 84: atelet.WorkerSupport.MintActorCertificate:output_type -> atelet.MintActorCertificateResponse
+	5,  // 85: atelet.WorkerSupport.AcquireWorkerEpoch:output_type -> atelet.AcquireWorkerEpochResponse
+	19, // 86: atelet.WorkerSupport.RegisterWorker:output_type -> atelet.RegisterWorkerResponse
+	8,  // 87: atelet.WorkerSupport.SetWorkerSandboxRuntimes:output_type -> atelet.SetWorkerSandboxRuntimesResponse
+	21, // 88: atelet.WorkerSupport.RequestActorSuspend:output_type -> atelet.RequestActorSuspendResponse
+	25, // 89: atelet.WorkerSupport.GetActorEgressPolicy:output_type -> atelet.GetActorEgressPolicyResponse
+	23, // 90: atelet.WorkerSupport.ReportActorCrashed:output_type -> atelet.ReportActorCrashedResponse
+	54, // 91: atelet.Atelet.Run:output_type -> atelet.RunResponse
+	62, // 92: atelet.Atelet.Checkpoint:output_type -> atelet.CheckpointResponse
+	64, // 93: atelet.Atelet.Restore:output_type -> atelet.RestoreResponse
+	66, // 94: atelet.Atelet.PromoteSnapshot:output_type -> atelet.PromoteSnapshotResponse
+	68, // 95: atelet.Atelet.DetachActor:output_type -> atelet.DetachActorResponse
+	34, // 96: atelet.Atelet.Terminate:output_type -> atelet.TerminateResponse
+	70, // 97: atelet.Atelet.ForkSnapshot:output_type -> atelet.ForkSnapshotResponse
+	84, // [84:98] is the sub-list for method output_type
+	70, // [70:84] is the sub-list for method input_type
+	70, // [70:70] is the sub-list for extension type_name
+	70, // [70:70] is the sub-list for extension extendee
+	0,  // [0:70] is the sub-list for field type_name
 }
 
 func init() { file_internal_proto_ateletpb_atelet_proto_init() }
@@ -5160,7 +5404,7 @@ func file_internal_proto_ateletpb_atelet_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_internal_proto_ateletpb_atelet_proto_rawDesc), len(file_internal_proto_ateletpb_atelet_proto_rawDesc)),
 			NumEnums:      4,
-			NumMessages:   67,
+			NumMessages:   69,
 			NumExtensions: 0,
 			NumServices:   2,
 		},

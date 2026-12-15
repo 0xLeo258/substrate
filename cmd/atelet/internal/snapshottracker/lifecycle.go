@@ -224,6 +224,17 @@ func (t *Tracker) BeginStart(ctx context.Context, actorUID string) (end func(), 
 	return t.holdLocked(actorUID, a, holdStart), nil
 }
 
+// BeginSnapshotRead holds off detaches while a local snapshot is read.
+func (t *Tracker) BeginSnapshotRead(ctx context.Context, actorUID string) (end func(), err error) {
+	t.lock(actorUID)
+	defer t.unlock(actorUID)
+	a, err := t.waitForDetachLocked(ctx, actorUID, nil)
+	if err != nil {
+		return nil, err
+	}
+	return t.holdLocked(actorUID, a, holdCheckpoint), nil
+}
+
 // BeginCheckpoint records that a Checkpoint of snap under mode is in progress
 // on this node, once any background detach in progress has finished, and
 // returns the func to call when the checkpoint ends, whether or not it

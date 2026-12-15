@@ -87,6 +87,47 @@ func startDetach(t *testing.T, tr *Tracker) <-chan error {
 	return detached
 }
 
+// A local snapshot read holds off a background detach until the read ends.
+func TestTrackerSnapshotReadHoldsDetach(t *testing.T) {
+	store := newFakeSnapshotStore()
+	tr := newIdleTestTracker(t, store)
+	tr.CommitLocal(trackedActorUID, testRef("s1", 1, tr.clock.Now()))
+	end, err := tr.BeginSnapshotRead(t.Context(), trackedActorUID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stepTo(tr, tr.clock.Now().Add(testDetachDelay))
+	processNext(t, tr, opDetach)
+	if got := uuidOf(tr.State(trackedActorUID).GetLatestLocal()); got != "s1" {
+		t.Errorf("local snapshot during read = %q, want s1", got)
+	}
+	end()
+	processNext(t, tr, opDetach)
+	if got := tr.State(trackedActorUID).GetLatestLocal(); got != nil {
+		t.Errorf("local snapshot after detach = %v, want nil", got)
+	}
+}
+
+// A snapshot read waits for a detach that has already started.
+func TestTrackerSnapshotReadWaitsForDetach(t *testing.T) {
+	store := newFakeSnapshotStore()
+	store.setBlocking(true)
+	tr := newIdleTestTracker(t, store)
+	tr.CommitLocal(trackedActorUID, testRef("s1", 1, tr.clock.Now()))
+	detached := startDetach(t, tr)
+	waitStarted(t, store)
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	_, err := tr.BeginSnapshotRead(ctx, trackedActorUID)
+	if !errors.Is(err, context.Canceled) {
+		t.Errorf("BeginSnapshotRead during detach = %v, want canceled", err)
+	}
+	store.release <- nil
+	if err := <-detached; err != nil {
+		t.Fatalf("detach: %v", err)
+	}
+}
+
 // A detach makes the latest local snapshot durable and drops it, once any
 // upload in progress has ended, and is a no-op when atelet holds no local
 // snapshot for the actor.

@@ -439,6 +439,7 @@ const (
 	Atelet_PromoteSnapshot_FullMethodName = "/atelet.Atelet/PromoteSnapshot"
 	Atelet_DetachActor_FullMethodName     = "/atelet.Atelet/DetachActor"
 	Atelet_Terminate_FullMethodName       = "/atelet.Atelet/Terminate"
+	Atelet_ForkSnapshot_FullMethodName    = "/atelet.Atelet/ForkSnapshot"
 )
 
 // AteletClient is the client API for Atelet service.
@@ -502,6 +503,12 @@ type AteletClient interface {
 	// Terminate tells atelet to terminate/kill any running workload for an actor,
 	// unmount its volumes, and clean up actor state on the node.
 	Terminate(ctx context.Context, in *TerminateRequest, opts ...grpc.CallOption) (*TerminateResponse, error)
+	// ForkSnapshot materializes a branch actor's snapshot from a source actor
+	// on this node (capturing a live leave_running checkpoint when
+	// source_worker_pod_uid is set, or cloning source_snapshot_uuid from the
+	// source actor's local checkpoints) without disturbing the source actor's
+	// workload or snapshot state.
+	ForkSnapshot(ctx context.Context, in *ForkSnapshotRequest, opts ...grpc.CallOption) (*ForkSnapshotResponse, error)
 }
 
 type ateletClient struct {
@@ -572,6 +579,16 @@ func (c *ateletClient) Terminate(ctx context.Context, in *TerminateRequest, opts
 	return out, nil
 }
 
+func (c *ateletClient) ForkSnapshot(ctx context.Context, in *ForkSnapshotRequest, opts ...grpc.CallOption) (*ForkSnapshotResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ForkSnapshotResponse)
+	err := c.cc.Invoke(ctx, Atelet_ForkSnapshot_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // AteletServer is the server API for Atelet service.
 // All implementations must embed UnimplementedAteletServer
 // for forward compatibility.
@@ -633,6 +650,12 @@ type AteletServer interface {
 	// Terminate tells atelet to terminate/kill any running workload for an actor,
 	// unmount its volumes, and clean up actor state on the node.
 	Terminate(context.Context, *TerminateRequest) (*TerminateResponse, error)
+	// ForkSnapshot materializes a branch actor's snapshot from a source actor
+	// on this node (capturing a live leave_running checkpoint when
+	// source_worker_pod_uid is set, or cloning source_snapshot_uuid from the
+	// source actor's local checkpoints) without disturbing the source actor's
+	// workload or snapshot state.
+	ForkSnapshot(context.Context, *ForkSnapshotRequest) (*ForkSnapshotResponse, error)
 	mustEmbedUnimplementedAteletServer()
 }
 
@@ -660,6 +683,9 @@ func (UnimplementedAteletServer) DetachActor(context.Context, *DetachActorReques
 }
 func (UnimplementedAteletServer) Terminate(context.Context, *TerminateRequest) (*TerminateResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method Terminate not implemented")
+}
+func (UnimplementedAteletServer) ForkSnapshot(context.Context, *ForkSnapshotRequest) (*ForkSnapshotResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ForkSnapshot not implemented")
 }
 func (UnimplementedAteletServer) mustEmbedUnimplementedAteletServer() {}
 func (UnimplementedAteletServer) testEmbeddedByValue()                {}
@@ -790,6 +816,24 @@ func _Atelet_Terminate_Handler(srv interface{}, ctx context.Context, dec func(in
 	return interceptor(ctx, in, info, handler)
 }
 
+func _Atelet_ForkSnapshot_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ForkSnapshotRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(AteletServer).ForkSnapshot(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Atelet_ForkSnapshot_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(AteletServer).ForkSnapshot(ctx, req.(*ForkSnapshotRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // Atelet_ServiceDesc is the grpc.ServiceDesc for Atelet service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -820,6 +864,10 @@ var Atelet_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "Terminate",
 			Handler:    _Atelet_Terminate_Handler,
+		},
+		{
+			MethodName: "ForkSnapshot",
+			Handler:    _Atelet_ForkSnapshot_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},

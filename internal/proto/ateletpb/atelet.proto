@@ -532,6 +532,13 @@ service Atelet {
   // Terminate tells atelet to terminate/kill any running workload for an actor,
   // unmount its volumes, and clean up actor state on the node.
   rpc Terminate(TerminateRequest) returns (TerminateResponse) {}
+
+  // ForkSnapshot materializes a branch actor's snapshot from a source actor
+  // on this node (capturing a live leave_running checkpoint when
+  // source_worker_pod_uid is set, or cloning source_snapshot_uuid from the
+  // source actor's local checkpoints) without disturbing the source actor's
+  // workload or snapshot state.
+  rpc ForkSnapshot(ForkSnapshotRequest) returns (ForkSnapshotResponse) {}
 }
 
 message TerminateRequest {
@@ -1382,5 +1389,77 @@ message DetachActorResponse {
   // The actor's state from the detach: latest_local is unset, and
   // latest_durable is its latest snapshot. Once detached and reported, atelet
   // forgets the actor, so calling DetachActor again returns an empty state.
+  ActorSnapshotState state = 1;
+}
+
+// +k8s:customValidation # distinct source/target UIDs; mutually exclusive live worker vs local snapshot
+message ForkSnapshotRequest {
+  // +k8s:required
+  // +k8s:format=k8s-short-name
+  string atespace = 1;
+
+  // +k8s:required
+  // +k8s:format=k8s-short-name
+  string source_actor_name = 2;
+
+  // +k8s:required
+  // +k8s:format=k8s-uuid
+  string source_actor_uid = 3;
+
+  // Set when the source actor is currently RUNNING on this node: atelet
+  // captures a live leave_running checkpoint from this worker into a
+  // staging directory without unmounting or resetting the source actor.
+  // Empty when the source actor is SUSPENDED and holds source_snapshot_uuid
+  // locally.
+  //
+  // +k8s:optional
+  // +k8s:format=k8s-uuid
+  string source_worker_pod_uid = 4;
+
+  // Required when source_worker_pod_uid is empty: names the committed local
+  // snapshot of the source actor to clone.
+  //
+  // +k8s:optional
+  // +k8s:format=k8s-short-name
+  string source_snapshot_uuid = 5;
+
+  // Required when source_worker_pod_uid is set so the worker can capture
+  // container filesystems and durable volumes.
+  //
+  // +k8s:optional
+  WorkloadSpec source_spec = 6;
+
+  // +k8s:optional
+  // +k8s:format=k8s-short-name
+  string actor_template_atespace = 7;
+
+  // +k8s:optional
+  // +k8s:format=k8s-short-name
+  string actor_template_name = 8;
+
+  // +k8s:required
+  // +k8s:format=k8s-short-name
+  string target_actor_name = 9;
+
+  // +k8s:required
+  // +k8s:format=k8s-uuid
+  string target_actor_uid = 10;
+
+  // The initial snapshot to commit for the target branch actor.
+  //
+  // +k8s:required
+  Snapshot target_snapshot = 11;
+
+  // UPLOAD_MODE_DEFERRED keeps the forked snapshot node-local via CoW
+  // reflink for an immediate same-node Restore; UPLOAD_MODE_IMMEDIATE also
+  // uploads it synchronously to target_snapshot.object so the branch can be
+  // scheduled onto another node when this node is full.
+  //
+  // +k8s:required
+  UploadConfig upload_config = 12;
+}
+
+message ForkSnapshotResponse {
+  // The target branch actor's snapshot state after the fork commits.
   ActorSnapshotState state = 1;
 }

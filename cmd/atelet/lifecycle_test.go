@@ -201,7 +201,7 @@ func (f *fakeWorker) CheckpointWorkload(ctx context.Context, req *ateworkerpb.Ch
 		SnapshotFiles: names,
 		Capabilities:  proto.CloneOf(f.checkpointCapabilities),
 	}
-	if f.stopsWorkload {
+	if f.stopsWorkload && !req.GetLeaveRunning() {
 		f.setStoppedBy(resp)
 	}
 	if err := ctx.Err(); err != nil {
